@@ -5,7 +5,7 @@
 'use strict';
 
 const C = window.COACH_CONFIG;
-const APP_VERSION = 'v41';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
+const APP_VERSION = 'v43';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const p2 = n => String(n).padStart(2, '0');
@@ -135,7 +135,7 @@ async function record(type, payload = {}, date = today()) {   // date: 🧺 어�
   await idb.putEvent(ev);
   render();
   flush();
-  if (CALM_TYPES.includes(type)) syncPromisePush();   // 기록이 생긴 날의 🌿 조용한 날 알림을 지운다
+  if (CALM_TYPES.includes(type) || FIVE_SYNC.includes(type)) syncPromisePush();   // 기록이 생긴 날의 🌱 14시 알림을 지운다
   return ev;
 }
 
@@ -650,23 +650,11 @@ function moveAlarms(date) {   // date = 학교 가는 날
   if (t <= Date.now() + PUSH_LEAD_MS || t >= Date.now() + PUSH_MAX_MS) return [];
   return [{ t, priority: 3, title: '🚌 내일은 셔틀 기본이에요', message: `차 탈 거면 눌러서 바꿔 주세요 · 내일 ${dt.emoji} ${dt.name}`, tags: ['bus'] }];
 }
-// 🌿 조용한 날 알림 (앱 v35): 오늘부터 CALM_DAYS일 치를 CALM_HM에 한 건씩 미리 걸고, 그날 기록이 생기면 지운다.
-// PC 없이 "기록이 없는 날"을 아는 방법 — 2시에 확인하는 게 아니라 걸어 둔 알림을 기록이 취소한다. 누르면 #calm → 쉬기(한 줄 일기 + 기쁨 목록)
-const CALM_HM = '14:00', CALM_DAYS = 3;
+// 기록이 생기면 알림 예약을 다시 맞춘다 (앱 v35 조용한 날 알림에서 쓰던 목록 — 지금은 🌱 14시 알림을 지우는 데 쓴다)
 const CALM_TYPES = ['did', 'memo', 'quick', 'joy', 'body', 'rest-choose', 'rest-done', 'promise-start', 'promise-result', 'research-step'];
-// 💬 낮 알림 (앱 v40, PRD tasks/prd-coach-nudge.md US-806): C.NUDGE_DAYS 요일의 C.NUDGE_HM에 "공부 기록이 없는 날"만 울린다.
-// 조용한 날 알림과 같은 방식(미리 걸고, 공부 기록·코치 메모가 생기면 지운다). 이 요일에는 조용한 날 알림을 걸지 않는다(같은 시각에 두 번 울리지 않게).
-// 알림 글은 공용 서버를 평문으로 지나므로 목표·과업 내용은 넣지 않는다.
+const NUDGE_FREE_WD = [5, 6, 0];   // 금·토·일 = 학교에 가지 않는 날 (💬 코치 첫 화면 인사에 쓴다)
 const STUDY_RE = /연구|논문|공부|스터디|독서|코딩|복습/;
 const NUDGE_DONE_RE = /^💬 코치: (.* · (했어요|조금)( — .*)?$|이미 하고 있어요|오늘은 쉬는 날)/;   // 그날 코치와 이미 닫은 이야기 — 다시 묻지 않는다
-const NUDGE_FREE_WD = [5, 6, 0];   // 금·토·일 = 학교에 가지 않는 날
-const isNudgeDay = date => (C.NUDGE_DAYS || []).includes(wdOf(date));
-function nudgeAlarms(date) {
-  const t = new Date(`${date}T${C.NUDGE_HM}:00`).getTime();
-  if (t <= Date.now() + PUSH_LEAD_MS || t >= Date.now() + PUSH_MAX_MS) return [];
-  const title = NUDGE_FREE_WD.includes(wdOf(date)) ? '💬 호호, 지금 어디쯤이에요?' : '💬 나를 위한 시간, 공부를 보냈나요?';
-  return [{ t, priority: 3, title, message: '눌러서 한 마디만 골라 주세요', tags: ['speech_balloon'] }];
-}
 function hasStudy(events, date) {   // 공부 기록(약속·박사 한 걸음·한 일) 또는 그날 코치와 이미 이야기한 메모
   const d = state.snap && state.snap.days && state.snap.days[date];
   const undone = id => events.some(u => u.type === 'promise-undo' && u.payload.id === id);
@@ -675,15 +663,6 @@ function hasStudy(events, date) {   // 공부 기록(약속·박사 한 걸음·
         || (e.type === 'memo' && NUDGE_DONE_RE.test(e.payload.text || '')))))
     || ((state.snap && state.snap.promises) || []).some(r => (r.date || String(r.id).slice(0, 10)) === date && /-(study|research\d*)$/.test(String(r.id)))
     || !!(d && ((d.did || []).some(x => STUDY_RE.test(x.act || '')) || (/📄 박사 한 걸음:/.test(String(d.memo || '')) || String(d.memo || '').split(/\r?\n/).some(l => NUDGE_DONE_RE.test(l.replace(/^\(\d{2}:\d{2}[^)]*\)\s*/, ''))))));
-}
-function calmAlarms(date) {
-  const t = new Date(`${date}T${CALM_HM}:00`).getTime();
-  if (t <= Date.now() + PUSH_LEAD_MS || t >= Date.now() + PUSH_MAX_MS) return [];
-  return [{ t, priority: 3, title: '🌿 오늘 조용하네요', message: '한 줄만 적어 볼까요? 기쁨 하나 골라도 좋아요', tags: ['herb'] }];
-}
-function hasRecord(events, date) {   // 폰 기록 + 요약에 실린 PC 기록(한 일·메모)
-  const d = state.snap && state.snap.days && state.snap.days[date];
-  return events.some(e => e.date === date && CALM_TYPES.includes(e.type)) || !!(d && ((d.did || []).length || String(d.memo || '').trim()));
 }
 let pushSyncing = null;
 function syncPromisePush() {
@@ -704,9 +683,19 @@ function syncPromisePush() {
       }
       if (dayType(date) && !mv && date > t) want[`move-${date}`] = { date, sig: 'move', alarms: () => moveAlarms(date), click: `#move/${date}` };
     }
-    for (const date of Array.from({ length: CALM_DAYS }, (_, n) => addDaysStr(t, n))) {
-      if (isNudgeDay(date)) { if (!hasStudy(events, date)) want[`nudge-${date}`] = { date, sig: `nudge ${C.NUDGE_HM}`, alarms: () => nudgeAlarms(date), click: '#nudge' }; }
-      else if (!hasRecord(events, date)) want[`calm-${date}`] = { date, sig: 'calm', alarms: () => calmAlarms(date), click: '#calm' };
+    // 🌱 14시(그때까지 한 것이 없는 날만) · 🌙 21시(매일). 예약 범위에서 가장 늦은 한 건은 "앱을 한 번만 열어 주세요"로 보낸다.
+    // 옛 nudge-·calm- 예약은 want에 없으므로 아래에서 지워진다
+    const fiveList = [];
+    for (const date of [0, 1, 2, 3].map(n => addDaysStr(t, n))) {
+      if (fiveQuiet(events, date)) fiveList.push({ id: `five-${date}`, date, hm: C.FIVE_HM, click: '#five' });
+      fiveList.push({ id: `eve-${date}`, date, hm: C.FIVE_EVE_HM, click: '#eve' });
+    }
+    const fiveAt = x => new Date(`${x.date}T${x.hm}:00`).getTime();
+    const fiveLive = fiveList.filter(x => fiveAt(x) > Date.now() + PUSH_LEAD_MS && fiveAt(x) < Date.now() + PUSH_MAX_MS);
+    const fiveLast = fiveLive.reduce((a, b) => (a && fiveAt(a) > fiveAt(b) ? a : b), null);
+    for (const x of fiveLive) {
+      const last = x === fiveLast;
+      want[x.id] = { date: x.date, sig: `${x.id.slice(0, 4)} ${x.hm}${last ? ' last' : ''}`, alarms: () => fiveAlarms(x, fiveAt(x), last), click: x.click };
     }
     const saved = ls.get('promisePush') || {};
     for (const id of Object.keys(saved)) {
@@ -733,8 +722,165 @@ function syncPromisePush() {
   })().finally(() => { pushSyncing = null; }));
 }
 
+// ============ 🌱 가라앉은 날에도 5분 — PRD tasks/prd-five-minute-action.md (앱 v43) ============
+// 14:00·21:00 알림(위 syncPromisePush) → #five · #eve. 화면에는 그림 한 대목 · 행동 하나 · [5분 할게요]만 — 시작하는 방법은 안내하지 않는다
+// (▶ 시작하기는 단계가 늘 같아서 그때 있는 자리와 맞지 않았다). 5분만 해도 성공이고, 앱은 더 하라고 권하지 않는다.
+// 이벤트: five-start {fid, act, kind}(PC는 적지 않는다) · five-end {fid, act, result} → 메모 `🌱 5분: 행동 · 결말` · vision-add {text} → wiki/coach/vision.md
+// 이번 주 일 = 기존 week-goal-add(주간 계획 🎯 이번 주 목표). 그림·늘 있는 행동은 요약 vision으로만 온다(암호화) — 이 파일에는 내용을 두지 않는다.
+// 알림 글에는 일의 이름·그림 문장을 넣지 않는다(ntfy 공용 서버를 평문으로 지난다).
+const FIVE_OK = ['성공', '더 나아가기'];
+const FIVE_SYNC = ['five-start', 'five-end', 'goal-set', 'promise-undo'];   // 14시 알림을 걸지 말지가 바뀌는 기록 (CALM_TYPES에 없는 것)
+const FIVE_MEMO_RE = /🌱 5분: (.+) · (성공|더 나아가기)\s*$/m;
+const fiveMs = () => (state.demoSec || (C.FIVE_MIN || 5) * 60) * 1000;
+const vision = () => (state.snap && state.snap.vision) || { lines: [], always: [] };
+// 그날의 5분 행동: none(없음) · open(시작만 함) · done(성공·더 나아가기) · missed(못 했어요·답 없음)
+function fiveOf(events, date) {
+  const evs = events.filter(e => e.date === date && (e.type === 'five-start' || e.type === 'five-end')).sort((a, b) => a.ts - b.ts);
+  const ends = evs.filter(e => e.type === 'five-end'), ok = ends.filter(e => FIVE_OK.includes(e.payload.result)).pop();
+  if (ok) return { state: 'done', act: ok.payload.act };
+  const d = state.snap && state.snap.days && state.snap.days[date], m = d && String(d.memo || '').match(FIVE_MEMO_RE);
+  if (m) return { state: 'done', act: m[1] };
+  const open = evs.filter(e => e.type === 'five-start' && !ends.some(x => x.payload.fid === e.payload.fid)).pop();
+  if (open) return { state: 'open', fid: open.payload.fid, act: open.payload.act, kind: open.payload.kind };
+  return { state: ends.length ? 'missed' : 'none' };
+}
+// 14시 알림을 둘 날인가 — 그때까지 공부 기록·약속 ✓·오늘 할 일 체크·5분 행동이 하나도 없는 날
+function fiveQuiet(events, date) {
+  const d = state.snap && state.snap.days && state.snap.days[date];
+  if (hasStudy(events, date) || fiveOf(events, date).state !== 'none') return false;
+  if (events.some(e => e.type === 'promise-result' && e.payload.date === date && promiseEvIn(events, 'promise-result', e.payload.id))) return false;
+  if (((state.snap && state.snap.promises) || []).some(r => (r.date || String(r.id).slice(0, 10)) === date)) return false;
+  const lastGoal = {};
+  for (const e of events.filter(x => x.type === 'goal-set' && x.date === date).sort((a, b) => a.ts - b.ts)) lastGoal[e.payload.text] = !!e.payload.done;
+  return !Object.values(lastGoal).some(Boolean) && !(d && (d.goals || []).some(g => g.done && lastGoal[g.text] !== false));
+}
+function fiveAlarms(x, t, last) {
+  if (last) return [{ t, priority: 3, title: '🌱 앱을 한 번만 열어 주세요', message: '며칠 못 봤어요. 열기만 해도 돼요', tags: ['seedling'] }];
+  return [x.click === '#eve' ? { t, priority: 3, title: '🌙 오늘 한 줄 남길까요?', message: '눌러서 한 줄만 적어요', tags: ['crescent_moon'] }
+    : { t, priority: 3, title: '🌱 지금 5분만 해 볼까요?', message: '눌러서 하나만 골라요', tags: ['seedling'] }];
+}
+const isVisionDay = date => wdOf(date) === (C.VISION_WD || 0) && Math.floor(dayNum(mondayOf(date)) / 7) % (C.VISION_EVERY_WEEKS || 1) === 0;
+// 이번 주 일 — 주간 계획 🎯 이번 주 목표 중 남은 것. 폰에서 뺀 이름은 이 폰에서만 숨긴다(주간 계획 파일은 PC에서 고친다)
+const fiveHidden = () => { const h = ls.get('five.hide'); return h && h.week === isoWeek(today()) ? h.texts || [] : []; };
+const fiveWeek = () => { const hide = fiveHidden(); return weekGoalsNow().filter(g => !g.done && !g.depth && !hide.includes(g.text)).map(g => g.text); };
+// 행동 후보: (미래 일기 요일이면) 미래 일기 → 이번 주 일 → 늘 있는 행동. 이번 주 일이 없으면 계획 세우기가 먼저
+function fiveCands(date) {
+  const week = fiveWeek().slice(0, C.FIVE_WEEK_MAX || 3), out = [];
+  if (isVisionDay(date) && !state.events.some(e => e.type === 'vision-add' && e.date === date)) out.push({ kind: 'vision', text: '미래 일기 한 단락 쓰기' });
+  if (!week.length) out.push({ kind: 'plan', text: '계획 세우기' });
+  for (const t of week) out.push({ kind: 'week', text: t });
+  for (const t of vision().always || []) out.push({ kind: 'always', text: t });
+  return out;
+}
+const fiveEndBtns = () => FIVE_OK.map(r => `<button class="btn five-end" data-act="five-end" data-r="${r}">${r}</button>`).join('');
+function fiveVisionLine() {
+  const lines = vision().lines || [];
+  if (!lines.length) return '';
+  if (state.fiveVi == null) { state.fiveVi = ((ls.get('five.vi') ?? -1) + 1) % lines.length; ls.set('five.vi', state.fiveVi); }   // 열 때마다 다음 대목
+  const t = lines[state.fiveVi % lines.length], n = C.VISION_SHOW_LEN || 120;
+  return `<p class="five-vision">${esc(t.length > n ? t.slice(0, n) + '…' : t)}</p>`;
+}
+function fiveWeekBox() {
+  return `<div class="five-sec"><h2>✏️ 이번 주 일</h2><p class="muted small">이름만 적어요. 주간 계획에도 들어가요</p>
+    <ul class="five-wl">${fiveWeek().map(t => `<li><span>${esc(t)}</span><button class="link small" data-act="five-week-hide" data-t="${esc(t)}">빼기</button></li>`).join('')}</ul>
+    <div class="inline"><input class="field" id="five-week-in" data-keep placeholder="예) 발표 자료 초안" maxlength="${C.FIVE_WEEK_LEN || 60}" enterkeyhint="done" autocomplete="off"><button class="btn" data-act="five-week-add">추가</button></div></div>`;
+}
+function drawFiveHome() {
+  const box = $('#five-home'), date = today();
+  if (dayLocked(date)) { box.innerHTML = ''; return; }
+  const f = fiveOf(state.events, date), run = ls.get('five');
+  if (f.state === 'open' && run && run.fid === f.fid && run.endAt > Date.now()) box.innerHTML = `<p class="joy-line five-line"><a href="#five">🌱 ${esc(f.act)} · ${C.FIVE_MIN}분 하는 중</a></p>`;
+  else if (f.state === 'open') box.innerHTML = `<section class="card five-ask"><div class="five-q">🌱 ${esc(f.act)} ${C.FIVE_MIN}분, 했나요?</div><div class="row two">${fiveEndBtns()}</div></section>`;
+  else box.innerHTML = `<p class="joy-line five-line">${f.state === 'done' ? `🌱 오늘 ${C.FIVE_MIN}분 했어요 · <b>${esc(f.act)}</b>` : `<a href="#five">🌱 지금 ${C.FIVE_MIN}분만 해 볼까요?</a>`}</p>`;
+}
+function drawFive() {
+  const box = $('#five'), date = today(), keep = {};
+  for (const el of box.querySelectorAll('[data-keep]')) keep[el.id] = el.value;   // 다시 그려도 쓰던 글은 남긴다
+  const f = fiveOf(state.events, date), run = ls.get('five'), eve = !!state.fiveEve, min = C.FIVE_MIN || 5;
+  const diary = `<div class="five-sec"><h2>✍️ 한 줄 일기</h2><textarea id="five-diary" data-keep rows="2" placeholder="지금 마음 한 줄"></textarea><button class="btn mt" data-act="five-diary-save">남기기</button></div>`;
+  let html;
+  if (state.fiveWhy) {   // 기분 1~2를 남긴 직후 — 한 줄(건너뛰기 가능, AI 답 없음) → 5분 화면
+    html = `<h2>무슨 일이 있었나요?</h2><input class="field" id="five-why" data-keep maxlength="200" placeholder="한 줄만. 안 적어도 돼요" enterkeyhint="done" autocomplete="off">
+      <div class="row two"><button class="btn" data-act="five-why-skip">건너뛰기</button><button class="btn primary" data-act="five-why-save">남기기</button></div>`;
+  } else if (f.state === 'open') {
+    const left = run && run.fid === f.fid ? run.endAt - Date.now() : 0;
+    const extra = f.kind === 'vision' ? `<div class="five-sec"><textarea id="five-vision" data-keep rows="5" placeholder="되고 싶은 어느 하루를 일기처럼 한 단락"></textarea><button class="btn mt" data-act="five-vision-save">그림에 더하기</button></div>`
+      : f.kind === 'plan' ? fiveWeekBox() : '';
+    html = `<div class="five-act">${esc(f.act)}</div>` + (left > 0
+      ? `<div class="timer" id="five-timer">${fmt(left)}</div><p class="muted small">화면을 닫아도 ${min}분 뒤에 알려 줘요</p>`
+      : `<p class="five-q">${eve ? '했나요?' : `${min}분 지났어요`}</p><div class="row ${eve ? 'three' : 'two'}">${fiveEndBtns()}${eve ? '<button class="btn" data-act="five-end" data-r="못 했어요">못 했어요</button>' : ''}</div>`) + extra;
+  } else if (f.state === 'done') {
+    html = `<p class="five-done">🌱 오늘 ${min}분 했어요</p><div class="five-act">${esc(f.act)}</div>${diary}`;
+  } else if (f.state === 'missed' && eve && !state.fiveRetry) {
+    html = `${diary.replace('<div class="five-sec">', '<div>')}<p class="small mt"><button class="link" data-act="five-again">지금 ${min}분만 해 볼래요</button></p>`;
+  } else {
+    const cands = fiveCands(date), c = cands[(state.fiveIdx || 0) % cands.length];
+    html = `${fiveVisionLine()}<div class="five-act">${esc(c.text)} <span class="five-min">${min}분만</span></div>
+      <button class="btn primary wide big" data-act="five-go">${min}분 할게요</button>
+      <div class="row five-sub">${cands.length > 1 ? '<button class="link" data-act="five-other">다른 것</button>' : '<span></span>'}<button class="link small" data-act="five-week-open">✏️ 이번 주 일</button></div>
+      ${state.fiveEdit ? fiveWeekBox() : ''}${eve ? diary : ''}`;
+  }
+  box.innerHTML = html;
+  for (const [id, v] of Object.entries(keep)) { const el = id && document.getElementById(id); if (el && v) el.value = v; }
+}
+async function fiveStart(c) {
+  const now = Date.now(), fid = 'f' + now.toString(36), endAt = now + fiveMs();
+  let pushId = null;   // 끝을 한 번 알리는 보통 알림 — 꺼야 하는 알람이 아니다. 못 걸어도 화면의 남은 시간은 흐른다
+  try { if (push.topic() && navigator.onLine && !state.demo) pushId = await push.send({ title: `🌱 ${C.FIVE_MIN}분 지났어요`, message: '했다는 것만 남겨요', at: endAt, tags: ['seedling'], click: NTFY.click + '#five' }); } catch {}
+  ls.set('five', { date: today(), fid, endAt, pushId });
+  state.fiveEdit = false;
+  await record('five-start', { fid, act: c.text, kind: c.kind });
+}
+async function fiveEnd(result) {
+  const f = fiveOf(state.events, today()), run = ls.get('five');
+  if (f.state !== 'open') return;
+  const el = $('#five-vision'), text = el ? el.value.replace(/\s+/g, ' ').trim() : '';
+  if (text) { el.value = ''; await record('vision-add', { text: text.slice(0, 600) }); }   // 쓰던 미래 일기는 같이 남긴다
+  if (run && run.pushId && Date.now() < run.endAt) push.cancel(run.pushId);
+  ls.set('five', null);
+  await record('five-end', { fid: f.fid, act: f.act, result });
+  toast(FIVE_OK.includes(result) ? '🌱 남겼어요' : '남겨 둘게요');
+}
+// 시작만 하고 답 없이 날이 바뀐 5분 행동을 "답 없음"으로 닫는다 (그날 노트에 남는다)
+async function fiveSweep() {
+  const t = today(), evs = await idb.events();
+  for (const e of evs.filter(x => x.type === 'five-start' && x.date < t))
+    if (!evs.some(x => x.type === 'five-end' && x.payload.fid === e.payload.fid)) await record('five-end', { fid: e.payload.fid, act: e.payload.act, result: '답 없음' }, e.date);
+}
+async function fiveClick(d) {
+  const date = today(), el = id => document.getElementById(id), val = id => (el(id) ? el(id).value.replace(/\s+/g, ' ').trim() : ''), clear = id => { if (el(id)) el(id).value = ''; };
+  switch (d.act) {
+    case 'five-go': { const cands = fiveCands(date); await fiveStart(cands[(state.fiveIdx || 0) % cands.length]); return; }
+    case 'five-other': state.fiveIdx = (state.fiveIdx || 0) + 1; drawFive(); return;
+    case 'five-again': state.fiveRetry = true; drawFive(); return;
+    case 'five-end': await fiveEnd(d.r); return;
+    case 'five-week-open': state.fiveEdit = !state.fiveEdit; drawFive(); if (el('five-week-in')) el('five-week-in').focus(); return;
+    case 'five-week-add': {
+      const text = val('five-week-in').slice(0, C.FIVE_WEEK_LEN || 60), wk = isoWeek(date); if (!text) return;
+      clear('five-week-in'); ls.set('five.hide', { week: wk, texts: fiveHidden().filter(t => t !== text) });
+      if (weekGoalsNow().some(g => g.text === text)) drawFive(); else await record('week-goal-add', { week: wk, text });
+      return;
+    }
+    case 'five-week-hide': ls.set('five.hide', { week: isoWeek(date), texts: [...fiveHidden(), d.t] }); drawFive(); return;
+    case 'five-vision-save': {
+      const text = val('five-vision'); if (!text) { toast('한 문장만 적어도 돼요'); return; }
+      clear('five-vision'); await record('vision-add', { text: text.slice(0, 600) }); toast('🔮 그림에 더했어요'); return;
+    }
+    case 'five-diary-save': {
+      const text = val('five-diary'); if (!text) { toast('한 줄만 적어 주세요'); return; }
+      clear('five-diary'); await record('memo', { text }); toast('✍️ 남겼어요'); return;
+    }
+    case 'five-why-save': case 'five-why-skip': {
+      const text = d.act === 'five-why-save' ? val('five-why') : '';
+      clear('five-why'); state.fiveWhy = false;
+      if (text) await record('memo', { text: `💭 ${text}` }); else drawFive();
+      return;
+    }
+  }
+}
+
 // ============ 화면 그리기 ============
-const VIEWS = { '': '지금 무엇이 필요할까?', rest: '🌿 쉬기', start: '▶ 시작하기', paper: '📚 오늘의 논문', log: '🧺 정리하기', run: '지금 5분', prun: '💚 약속', coach: '💬 코치' };
+const VIEWS = { '': '지금 무엇이 필요할까?', rest: '🌿 쉬기', start: '▶ 시작하기', paper: '📚 오늘의 논문', log: '🧺 정리하기', run: '지금 5분', prun: '💚 약속', coach: '💬 코치', five: '🌱 5분' };
 const view = () => { const v = location.hash.replace('#', ''); return v in VIEWS ? v : ''; };
 
 async function renderSync() {
@@ -881,6 +1027,8 @@ async function saveBody() {
   if (!Object.keys(diff).length) { toast('바꾼 값이 없어요'); return; }
   state.body = null;
   await record('body', diff, date); toast('💪 남겼어요');
+  // 기분 1~2를 남기면 한 줄 칸 → 5분 화면 (앱 v43). 버튼 자리는 그대로 둔다
+  if (date === today() && (diff.mood === '1' || diff.mood === '2')) { state.fiveWhy = true; location.hash = '#five'; }
 }
 
 // 📉 몸 탭 그래프 (앱 v36, 2026-11-20) — 요약 trend(PC가 계산)만 그린다. 하루 숫자는 그리지 않고 주 평균 점 + 목표까지 가는 점선.
@@ -962,7 +1110,7 @@ function draw() {
   $('#connect').hidden = state.connected;
   $('#keycard').hidden = !state.connected || (state.hasKey && !state.rekey);
   for (const k of Object.keys(VIEWS)) $('#v-' + (k || 'home')).hidden = k !== v;
-  ({ '': drawHome, rest: drawRest, start: drawStart, paper: drawReading, log: drawLog, run: drawRun, prun: drawPrun, coach: drawCoach })[v]();
+  ({ '': drawHome, rest: drawRest, start: drawStart, paper: drawReading, log: drawLog, run: drawRun, prun: drawPrun, coach: drawCoach, five: drawFive })[v]();
 
   const s = state.snap;
   const err = state.snapErr && state.snapErr !== '없음' ? ` · 요약 받기 실패: ${state.snapErr}` : '';
@@ -997,7 +1145,7 @@ function drawWater() {
   el.innerHTML = `<span>💧 물 <b>${n}</b>/${goal}잔${n >= goal ? ' ✓' : ''}</span><button class="chip-btn num" data-act="water-plus" aria-label="물 한 잔 더">+</button>`;
 }
 function drawHome() {
-  drawToday(); drawWater();
+  drawToday(); drawWater(); drawFiveHome();
   drawPromises();
   // 돌아보기: "지금 시작"을 누른 지 30분이 지났는데 아직 돌아보지 않은 할 일 하나
   const rv = openTasks().find(t => t.status === '진행' && t.decidedTs && t.decidedTs < Date.now() - 30 * 60000 &&
@@ -1348,6 +1496,7 @@ function routeHash() {
     return true;
   }
   if (h.startsWith('move/')) { location.hash = ''; return true; }
+  if (h === 'eve') { state.fiveEve = true; location.hash = '#five'; return true; }   // 🌙 21시 알림 → 5분 화면 + 한 줄 일기
   if (h === 'calm') { state.rest = { ...state.rest, diary: true }; location.hash = '#rest'; return true; }   // 🌿 조용한 날 알림 → 한 줄 일기가 펼쳐진 쉬기
   if (h === 'nudge') { state.coachNudge = true; state.nudgeDoing = false; ls.set('chat.cur', null); location.hash = '#coach'; return true; }   // 💬 낮 알림 → 코치의 고정 첫 화면 (앞 대화는 지난 대화에 남는다)
   if (h === 'check') { location.hash = '#coach'; return true; }   // 💬 확인 알림 → 하던 대화 (과업 확인 칩이 떠 있다)
@@ -1732,6 +1881,12 @@ function clock() {
     if (now < r.endAt) { active = true; const el = $('#rest-timer'); if (el) el.textContent = fmt(r.endAt - now); }
     else { ls.set('resting', { ...r, ending: true, timeUp: true, endedAt: r.endAt }); if (now - r.endAt <= LATE_MS) alarm(); redraw('rest'); }
   }
+  // 🌱 5분: 화면에 남은 시간만 흐른다(소리 없음). 다 되면 끝 버튼으로 바꾼다
+  const fr = ls.get('five');
+  if (fr && !fr.up) {
+    if (now < fr.endAt) { if (view() === 'five') { active = true; const el = $('#five-timer'); if (el) el.textContent = fmt(fr.endAt - now); } }
+    else { ls.set('five', { ...fr, up: true }); if (view() === 'five') drawFive(); else if (view() === '') drawFiveHome(); }
+  }
   // 처음 화면: 예약해 둔 시각이 되면 이어서 할 일 카드를 새로 그린다 (15초마다 확인)
   if (view() === '' && now - (state.dueCheck || 0) > 15000) {
     state.dueCheck = now;
@@ -1796,6 +1951,7 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('hashchange', () => {
   state.logOffset = 0; state.body = null; if (routeHash()) return;
+  if (view() !== 'five') { state.fiveEve = false; state.fiveWhy = false; state.fiveEdit = false; state.fiveRetry = false; state.fiveIdx = 0; state.fiveVi = null; }
   if (view() !== 'coach') { state.coachNudge = false; state.nudgeDoing = false; state.coachPast = null; }   // 코치 화면을 떠나면 낮 알림 첫 화면·지난 대화 보기를 닫는다
   window.scrollTo(0, 0); draw();
 });
@@ -2230,6 +2386,7 @@ $('#main').addEventListener('click', async e => {
   if (d.body) { readBodyInputs(); state.body[d.body] = d.n; drawBodyForm(); return; }
   if (d.water) { readBodyInputs(); state.body.water = String(Math.max(0, Math.min(99, (+state.body.water || 0) + +d.water))); drawBodyForm(); return; }
   if (d.act === 'task-done') { await markDone(d.tid); return; }   // record → render → 목록에서 빠진다
+  if (d.act && d.act.startsWith('five-')) { await fiveClick(d); return; }
   // 💚 오늘의 약속 카드
   if (d.pwin !== undefined || d.poff !== undefined || d.pon !== undefined || d.pcare !== undefined) {
     const dr = (state.pdrafts || {})[d.pd]; if (!dr) return;
@@ -2441,6 +2598,8 @@ $('#main').addEventListener('keydown', e => {
   if (e.key !== 'Enter' || e.isComposing) return;
   if (e.target.id === 'flow-title') { e.preventDefault(); document.querySelector('[data-act="flow-new"]').click(); }
   if (e.target.id === 'joy') { e.preventDefault(); $('#btn-joy').click(); }
+  if (e.target.id === 'five-week-in') { e.preventDefault(); fiveClick({ act: 'five-week-add' }); }
+  if (e.target.id === 'five-why') { e.preventDefault(); fiveClick({ act: 'five-why-save' }); }
   if (e.target.dataset.step !== undefined) e.preventDefault();   // 단계는 한 문장 — 줄바꿈 대신 칸이 알아서 늘어난다
 });
 
@@ -2648,6 +2807,32 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { fl
     //   (say 말하기 · do 행동 버튼 k번 · go 화면 · line 확인 한 줄 · check 확인 칩 · act 버튼 이름 · past 지난 대화)
     if (q.get('wk')) { state.snap.week = isoWeek(today()); state.snap.weekGoals = [{ text: '선행연구 다섯 편 표로 정리', done: false, depth: 0 }, { text: '발표 자료 초안', done: false, depth: 0 }]; }
     if (q.get('nudge')) location.hash = '#nudge';
+    // 앱 v43 확인용: &vision=1 → 지어낸 그림(실제 글 아님) · &five=1|eve|why → 5분 화면 · &fivestate=open|up|done|missed · &sun=1 → 미래 일기 요일
+    ls.set('five', null); ls.set('five.hide', null);
+    if (q.get('vision')) state.snap.vision = { lines: ['(예시) 아침에 걷고, 오후에는 내가 만들고 싶은 것을 만든다', '(예시) 배운 것을 내 말로 정리해 남에게 건넨다'], always: ['PC 앞에 앉아 하나 만들거나 고치기'] };
+    if (q.get('sun')) C.VISION_WD = wdOf(today());
+    if (q.get('fivestate')) {
+      const fs = q.get('fivestate'), kind = q.get('fivekind') || 'week', ev = (type, payload, i) => ({ id: 'demoF' + i, ts: now - 1000 + i, date: today(), hm: nowHM(), type, payload, sent: true });
+      state.events = [...state.events, ev('five-start', { fid: 'fdemo', act: kind === 'vision' ? '미래 일기 한 단락 쓰기' : kind === 'plan' ? '계획 세우기' : '발표 자료 초안', kind }, 0)];
+      if (fs === 'done' || fs === 'missed') state.events.push(ev('five-end', { fid: 'fdemo', act: '발표 자료 초안', result: fs === 'done' ? '성공' : '못 했어요' }, 1));
+      if (fs === 'open') ls.set('five', { date: today(), fid: 'fdemo', endAt: now + fiveMs(), pushId: null });
+    }
+    // &fiveplay=go;wait:1500;end:성공 → 5분 화면 버튼을 차례로 누른다 (go 시작 · other 다른 것 · end:결말 · week:이름 · why:글 · wait:ms). 끝나면 제목이 play-done
+    if (q.get('fiveplay')) setTimeout(async () => {
+      const wait = ms => new Promise(r => setTimeout(r, ms));
+      try {
+      for (const step of q.get('fiveplay').split(';')) {
+        const i = step.indexOf(':'), op = i < 0 ? step : step.slice(0, i), arg = i < 0 ? '' : step.slice(i + 1);
+        if (op === 'wait') { await wait(+arg); continue; }
+        if (op === 'week') { state.fiveEdit = true; drawFive(); $('#five-week-in').value = arg; await fiveClick({ act: 'five-week-add' }); }
+        else if (op === 'why') { $('#five-why').value = arg; await fiveClick({ act: 'five-why-save' }); }
+        else await fiveClick({ act: 'five-' + op, r: arg });
+        await wait(300);
+      }
+      document.title = 'play-done:' + JSON.stringify((await idb.events()).map(e => [e.type, e.payload]));
+      } catch (err) { document.title = 'play-error:' + (err && err.stack || err); }
+    }, 400);
+    if (q.get('five')) { if (q.get('five') === 'why') state.fiveWhy = true; if (q.get('fiveedit')) state.fiveEdit = true; location.hash = q.get('five') === 'eve' ? '#eve' : '#five'; }
     if (q.get('coachplay')) {
       if (q.get('nudge')) state.coachNudge = true;   // 아래에서 주소를 바로 바꾸면 #nudge 처리가 건너뛰어진다
       location.hash = '#coach';
@@ -2682,6 +2867,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { fl
   flush();
   prune();
   coachSweep();        // 답하지 않고 지나간 과업을 "답 없음"으로 닫는다
+  fiveSweep();         // 시작만 하고 지나간 5분 행동도
   syncPromisePush();   // 꺼져 있던 동안 못 건 약속 푸시를 건다
   routeHash();         // 알림을 눌러 열렸으면 그 약속으로
 })();

@@ -18,10 +18,18 @@ window.COACH_CONFIG = (() => {
     CHAT_MAX_DAILY: 60,                // 하루(새벽 3시 기준) 요청 60번까지
     CHAT_KEEP_DAYS: 7,                 // 지난 대화를 이 폰에 두는 날 수 (PC·Dropbox로는 보내지 않는다)
     // 💬 코치가 먼저 묻기 (PRD tasks/prd-coach-nudge.md, 앱 v40)
-    NUDGE_DAYS: [0, 1, 3, 4, 5, 6],    // 낮 알림이 울리는 요일 (0=일 … 6=토). 화요일(2)만 뺀다
-    NUDGE_HM: '16:00',                 // 이 시각까지 공부 기록이 없으면 묻는다
+    // (앱 v43부터 낮 알림은 예약하지 않는다 — 아래 🌱 5분 알림이 대신한다. 과업 확인 값은 코치 화면에서 계속 쓴다)
     NUDGE_CHECK_MIN: 20,               // 15분 과업을 고른 뒤 "뭐 봤어요?"를 묻기까지 (분)
     NUDGE_CHECK_MAX: 2,                // 확인 알림은 대화 하나에 이만큼까지
     TASK_MAX_LEN: 40,                  // 과업 한 줄 길이
+    // 🌱 가라앉은 날에도 5분 (PRD tasks/prd-five-minute-action.md, 앱 v43)
+    FIVE_HM: '14:00',                  // 이 시각까지 공부·약속·할 일 체크가 없으면 묻는다 (매일)
+    FIVE_EVE_HM: '21:00',              // 저녁에 한 번 더
+    FIVE_MIN: 5,                       // 한 번에 재는 분
+    FIVE_WEEK_MAX: 3,                  // 이번 주 일은 이만큼까지 후보로
+    FIVE_WEEK_LEN: 60,                 // 이번 주 일 한 줄 길이
+    VISION_WD: 0,                      // 미래 일기가 나오는 요일 (0=일)
+    VISION_EVERY_WEEKS: 1,             // 미래 일기 주기 (1=매주, 2=2주에 한 번)
+    VISION_SHOW_LEN: 120,              // 그림 한 대목을 화면에 보여 주는 길이
   };
 })();

@@ -367,3 +367,21 @@ dialog h3 { margin: 14px 0 8px; }
 .coach-check .chip-btn { background: #fff; }
 .coach-wk { margin: 2px 0 6px; padding-left: 20px; font-size: 14px; }
 .coach-diary { margin: 0 0 10px; }
+
+/* 🌱 가라앉은 날에도 5분 (앱 v43, PRD tasks/prd-five-minute-action.md) — 읽을 것이 가장 적은 화면. 성공·더 나아가기는 같은 크기·같은 무게 */
+:root { --five: var(--promise); --five-soft: var(--promise-soft); }
+.five-vision { font-size: 16px; line-height: 1.65; border-left: 3px solid var(--five); padding: 2px 0 2px 12px; margin: 4px 0 20px; word-break: keep-all; }
+.five-act { font-size: 21px; font-weight: 700; line-height: 1.35; margin: 6px 0 14px; word-break: keep-all; }
+.five-min { color: var(--five); white-space: nowrap; }
+.five .btn.primary { background: var(--five); border-color: var(--five); }
+.five .timer { color: var(--five); }
+.five-sub { margin-top: 14px; }
+.five-q { font-size: 16px; font-weight: 600; margin: 4px 0 2px; }
+.btn.five-end { background: var(--five-soft); border-color: var(--five-soft); color: var(--five); font-weight: 600; }
+.five-sec { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 14px; }
+.five-wl { list-style: none; padding: 0; margin: 6px 0; }
+.five-wl li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; font-size: 15px; }
+.five-wl .link { flex: none; }
+.five-done { color: var(--five); font-weight: 600; margin: 0; }
+.five-line a, .five-line b { color: var(--five); }
+.card.five-ask { border-color: var(--five-soft); }
