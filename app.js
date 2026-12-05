@@ -5,7 +5,7 @@
 'use strict';
 
 const C = window.COACH_CONFIG;
-const APP_VERSION = 'v43';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
+const APP_VERSION = 'v44';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const p2 = n => String(n).padStart(2, '0');
@@ -555,37 +555,73 @@ function timeOptions(cur) {
   return list.map(t => `<option ${t === cur ? 'selected' : ''}>${t}</option>`).join('');
 }
 // 주제 이름이 없으면 약속 알림이 하나도 안 걸린다 → 확정한 카드에 늘 보이게 (2026-10-28 폰 저장소가 비어 알림이 안 왔다)
-const pushOffNote = () => (push.topic() ? '' : `<p class="small p-pushoff">🔕 폰 알림이 꺼져 있어요 · <button class="link small" data-act="open-settings">설정에서 ntfy 주제 넣기</button></p>`);
-function promiseCard(date) {
-  const label = date === today() ? '오늘' : '내일';
-  const set = promiseSet(date);
-  if (set && state.pedit !== date) {
-    const ps = [...set.promises, ...researchPromises(date)].sort((a, b) => a.start.localeCompare(b.start));
-    const emo = p => (kindOf(p.kind) || {}).emoji || '💚';
-    let line = ps.length ? `💚 ${label === '오늘' ? '' : '내일 '}약속 ${ps.length}개` : `💚 ${label}은 약속 없이 가요`;
-    if (ps.length && label === '내일') line += ` · 첫 ${emo(ps[0])} ${ps[0].start}`;
-    else if (ps.length) line = `💚 오늘 약속 ${ps.filter(p => promiseStatus(p).s === 'done').length}/${ps.length}`;
-    return `<section class="card promise folded"><div class="next-head"><span>${esc(line)}</span>
-      <button class="link small" data-act="promise-edit" data-date="${date}">다시 정하기</button></div>${dayBar(date)}${promiseRows(date, ps)}${ps.length ? pushOffNote() : ''}</section>`;
-  }
-  const d = promiseDraft(date);
-  if (!d.rows.length) return dayType(date) ? `<section class="card promise"><h2>💚 ${label}의 약속</h2>${dayBar(date)}${promiseRows(date, researchPromises(date))}${researchPromises(date).length ? pushOffNote() : ''}</section>` : '';
-  const on = d.rows.map((r, i) => [r, i]).filter(([r]) => !r.off), off = d.rows.map((r, i) => [r, i]).filter(([r]) => r.off);
-  const row = ([r, i]) => {
-    const c = kindOf(r.kind) || { name: r.kind, emoji: '💚' };
-    const step = c.first ? `첫 동작: ${c.first.text}` : '';
-    return `<div class="p-row">
-      <div class="p-head"><b>${esc(c.emoji)} ${esc(c.name)}</b>
+const pushOffNote = () => (push.topic() ? '' : `<p class="small p-pushoff">폰 알림이 꺼져 있어요 · <button class="link small" data-act="open-settings">설정에서 ntfy 주제 넣기</button></p>`);
+// 길 위의 동그라미 (앱 v44 도장 길) — 마친 정거장은 스마일 도장
+const node = done => (done ? `<i class="node done">${SMILE}</i>` : '<i class="node"></i>');
+// 약속을 정하는 줄 하나 — 시간 알약·시간 칩·빼기 (처음 화면 루틴 칸의 펼침과 정리하기 카드가 같이 쓴다)
+const draftRow = (date, label) => ([r, i]) => {
+  const c = kindOf(r.kind) || { name: r.kind, emoji: '💚' };
+  const step = c.first ? `첫 동작: ${c.first.text}` : '';
+  return `<div class="p-row">
+      <div class="p-head"><b>${esc(c.name)}</b>
         ${r.start ? `<button class="p-win ${r.open ? 'on' : ''}" data-pwin="${i}" data-pd="${date}" aria-label="${esc(c.name)} 시간 바꾸기">${r.start}~${r.end}</button>` : ''}</div>
       ${r.start ? '' : `<p class="muted small p-ask">언제 할까요?</p><div class="chips small-chips">${CARE_CHIPS.map(([n, s, e], k) =>
         `<button class="chip-btn" data-pcare="${i}" data-pd="${date}" data-k="${k}">${n} <span class="muted">${s}</span></button>`).join('')}</div>`}
       ${r.open ? `<div class="p-edit"><select class="field" data-pstart="${i}" data-pd="${date}" aria-label="시작">${timeOptions(r.start)}</select><span>~</span>
         <select class="field" data-pend="${i}" data-pd="${date}" aria-label="끝">${timeOptions(r.end)}</select></div>` : ''}
       <div class="p-sub"><span class="muted small">${esc(step)}</span><button class="link small" data-poff="${i}" data-pd="${date}">${label}은 빼기</button></div></div>`;
-  };
-  return `<section class="card promise"><h2>💚 ${label}의 약속</h2>${dayBar(date)}${promiseRows(date, researchPromises(date))}
+};
+// 루틴 칸 (앱 v44, tasks/coach-ui/decisions.md 4차) — 약속을 2×2 도장 칸으로. 동그라미 = 바로 완료, 이름 = 아래에 펼침.
+// 저장되는 기록(promise-result·promise-end)과 알림은 예전 그대로다. 정리하기 화면은 promiseCard를 그대로 쓴다
+function rtTile(p) {
+  const name = esc(pName(p));
+  if (p.date > today()) return `<div class="st wait"><span class="st-name"><b>${name}</b><small>${p.start}</small></span><i class="st-stamp" aria-hidden="true"></i></div>`;
+  const st = promiseStatus(p), id = esc(p.id), open = state.rtOpen === p.id, done = st.s === 'done';
+  const sub = done ? '완료' : st.s === 'skip' ? '안 했어요' : st.s === 'doing' ? '하는 중' : `${st.s === 'open' ? '지금 · ' : ''}${p.start}`;
+  return `<div class="st ${st.s}${open ? ' on' : ''}"><button class="st-name" data-act="rt-open" data-id="${id}" aria-expanded="${open}"><b>${name}</b><small>${esc(sub)}</small></button>
+    <button class="st-stamp" data-act="${done || st.s === 'doing' ? 'rt-open' : 'rt-done'}" data-id="${id}" aria-label="${name} ${done ? '완료함' : '완료'}">${done ? SMILE : ''}</button></div>`;
+}
+const rtPanel = ps => { const p = ps.find(x => x.id === state.rtOpen && x.date <= today()); return p ? `<div class="rt-panel">${withHist(promiseRow(p), promiseHist(p))}</div>` : ''; };
+function routineBlock(date) {
+  const label = date === today() ? '오늘' : '내일', set = promiseSet(date), rs = researchPromises(date);
+  const head = (t, link = '') => `<div class="rt-head"><span class="sub">${esc(t)}</span>${link}</div>`;
+  if (set && state.pedit !== date) {
+    const ps = [...set.promises, ...rs].sort((a, b) => a.start.localeCompare(b.start));
+    const title = !ps.length ? `${label}은 약속 없이 가요` : label === '오늘' ? `오늘 약속 ${ps.filter(p => promiseStatus(p).s === 'done').length}/${ps.length} · 지키면 도장` : `내일 약속 ${ps.length}개 · 첫 ${ps[0].start}`;
+    return head(title, `<button class="link small" data-act="promise-edit" data-date="${date}">다시 정하기</button>`) + dayBar(date)
+      + (ps.length ? `<div class="pair">${ps.map(rtTile).join('')}</div>` : '') + rtPanel(ps) + (ps.length ? pushOffNote() : '');
+  }
+  const d = promiseDraft(date);
+  if (!d.rows.length) return dayType(date) ? head(`${label}의 약속`) + dayBar(date) + (rs.length ? `<div class="pair">${rs.map(rtTile).join('')}</div>` : '') + rtPanel(rs) + (rs.length ? pushOffNote() : '') : '';
+  const on = d.rows.map((r, i) => [r, i]).filter(([r]) => !r.off), off = d.rows.map((r, i) => [r, i]).filter(([r]) => r.off);
+  on.sort(([a], [b]) => (a.start || '99').localeCompare(b.start || '99'));   // 칸은 시각 순서, 아직 안 고른 것은 끝
+  const cur = on.find(([, i]) => state.rtDraft === `${date}:${i}`), need = on.some(([r]) => !r.start);
+  const tile = ([r, i]) => `<div class="st wait${r.start ? '' : ' pick'}${cur && cur[1] === i ? ' on' : ''}"><button class="st-name" data-act="rt-draft" data-i="${i}" data-pd="${date}" aria-expanded="${!!(cur && cur[1] === i)}"><b>${esc((kindOf(r.kind) || {}).name || r.kind)}</b><small>${r.start || '시간 고르기'}</small></button><i class="st-stamp" aria-hidden="true"></i></div>`;
+  return head(`${label}의 약속 · 지키면 도장`) + dayBar(date)
+    + `<div class="pair">${rs.map(rtTile).join('')}${on.map(tile).join('')}</div>` + (cur ? `<div class="rt-panel">${draftRow(date, label)(cur)}</div>` : rtPanel(rs))
+    + (on.length ? '' : `<p class="muted small">${label}은 약속 없이 가도 괜찮아요.</p>`)
+    + (off.length ? `<p class="muted small p-off">뺀 것: ${off.map(([r, i]) => `<button class="link small" data-pon="${i}" data-pd="${date}">${esc((kindOf(r.kind) || {}).name || r.kind)} 다시 넣기</button>`).join(' · ')}</p>` : '')
+    + `<div class="rt-confirm"><span class="muted small">${need ? '시간을 골라 주세요' : '알림은 아직 안 걸렸어요'}</span>${state.pedit === date ? `<button class="link small" data-act="promise-cancel" data-date="${date}">그대로 두기</button>` : ''}<button class="btn" data-act="promise-ok" data-date="${date}">이대로 약속하기</button></div>`;
+}
+function promiseCard(date, grass = false) {
+  const label = date === today() ? '오늘' : '내일';
+  const set = promiseSet(date);
+  if (set && state.pedit !== date) {
+    const ps = [...set.promises, ...researchPromises(date)].sort((a, b) => a.start.localeCompare(b.start));
+    const emo = p => (kindOf(p.kind) || {}).emoji || '💚';
+    let line = ps.length ? `${label === '오늘' ? '' : '내일 '}약속 ${ps.length}개` : `${label}은 약속 없이 가요`;
+    if (ps.length && label === '내일') line += ` · 첫 ${ps[0].start}`;
+    else if (ps.length) line = `오늘 약속 ${ps.filter(p => promiseStatus(p).s === 'done').length}/${ps.length}`;
+    return `<section class="card promise folded"><div class="next-head"><span class="hd">${esc(line)}</span>
+      <button class="link small" data-act="promise-edit" data-date="${date}">다시 정하기</button></div>${dayBar(date)}${promiseRows(date, ps, grass)}${ps.length ? pushOffNote() : ''}</section>`;
+  }
+  const d = promiseDraft(date);
+  if (!d.rows.length) return dayType(date) ? `<section class="card promise"><h2>${label}의 약속</h2>${dayBar(date)}${promiseRows(date, researchPromises(date), grass)}${researchPromises(date).length ? pushOffNote() : ''}</section>` : '';
+  const on = d.rows.map((r, i) => [r, i]).filter(([r]) => !r.off), off = d.rows.map((r, i) => [r, i]).filter(([r]) => r.off);
+  const row = draftRow(date, label);
+  return `<section class="card promise"><h2>${label}의 약속</h2>${dayBar(date)}${promiseRows(date, researchPromises(date), grass)}
     ${on.length ? on.map(row).join('') : `<p class="muted small">${label}은 약속 없이 가도 괜찮아요.</p>`}
-    ${off.length ? `<p class="muted small p-off">뺀 것: ${off.map(([r, i]) => `<button class="link small" data-pon="${i}" data-pd="${date}">${esc((kindOf(r.kind) || {}).emoji || '')} ${esc((kindOf(r.kind) || {}).name || r.kind)} 다시 넣기</button>`).join(' · ')}</p>` : ''}
+    ${off.length ? `<p class="muted small p-off">뺀 것: ${off.map(([r, i]) => `<button class="link small" data-pon="${i}" data-pd="${date}">${esc((kindOf(r.kind) || {}).name || r.kind)} 다시 넣기</button>`).join(' · ')}</p>` : ''}
     <div class="row ${state.pedit === date ? 'two' : ''}">${state.pedit === date ? `<button class="btn" data-act="promise-cancel" data-date="${date}">그대로 두기</button>` : ''}
       <button class="btn primary p-ok" data-act="promise-ok" data-date="${date}">이대로 약속하기</button></div></section>`;
 }
@@ -593,9 +629,14 @@ function promiseCard(date) {
 function drawPromises() {
   autoSavePrun();
   const box = $('#promise-box');
-  if (!selfcare().length && !daytypes()) { box.innerHTML = ''; return; }
+  if (!selfcare().length && !daytypes()) { box.innerHTML = ''; box.hidden = true; $('#week-top').innerHTML = ''; $('#node-routine').innerHTML = node(false); return; }
   const t = today();
-  box.innerHTML = prunBanner() + stepsLine() + (isEvening() ? (promiseSet(t) ? promiseCard(t) : '') + promiseCard(addDaysStr(t, 1)) : promiseCard(t));
+  const tp = [...((promiseSet(t) || {}).promises || []), ...researchPromises(t)];
+  const body = prunBanner() + stepsLine() + (isEvening() ? (promiseSet(t) ? routineBlock(t) : '') + routineBlock(addDaysStr(t, 1)) : routineBlock(t));
+  box.hidden = !body;
+  box.innerHTML = body;
+  $('#node-routine').innerHTML = node(tp.length > 0 && tp.every(p => promiseStatus(p).s === 'done'));
+  $('#week-top').innerHTML = promiseGrass();
   if (view() === 'log') drawLogPromises();
 }
 // clock()이 15초마다 바뀌었는지 본다 — 시간이 지나 창이 열리거나 닫히면 줄이 바뀐다
@@ -781,23 +822,30 @@ function fiveVisionLine() {
   return `<p class="five-vision">${esc(t.length > n ? t.slice(0, n) + '…' : t)}</p>`;
 }
 function fiveWeekBox() {
-  return `<div class="five-sec"><h2>✏️ 이번 주 일</h2><p class="muted small">이름만 적어요. 주간 계획에도 들어가요</p>
+  return `<div class="five-sec"><h2>이번 주 일</h2><p class="muted small">이름만 적어요. 주간 계획에도 들어가요</p>
     <ul class="five-wl">${fiveWeek().map(t => `<li><span>${esc(t)}</span><button class="link small" data-act="five-week-hide" data-t="${esc(t)}">빼기</button></li>`).join('')}</ul>
     <div class="inline"><input class="field" id="five-week-in" data-keep placeholder="예) 발표 자료 초안" maxlength="${C.FIVE_WEEK_LEN || 60}" enterkeyhint="done" autocomplete="off"><button class="btn" data-act="five-week-add">추가</button></div></div>`;
 }
 function drawFiveHome() {
   const box = $('#five-home'), date = today();
-  if (dayLocked(date)) { box.innerHTML = ''; return; }
+  if (dayLocked(date)) { box.innerHTML = ''; box.hidden = true; return; }
   const f = fiveOf(state.events, date), run = ls.get('five');
-  if (f.state === 'open' && run && run.fid === f.fid && run.endAt > Date.now()) box.innerHTML = `<p class="joy-line five-line"><a href="#five">🌱 ${esc(f.act)} · ${C.FIVE_MIN}분 하는 중</a></p>`;
-  else if (f.state === 'open') box.innerHTML = `<section class="card five-ask"><div class="five-q">🌱 ${esc(f.act)} ${C.FIVE_MIN}분, 했나요?</div><div class="row two">${fiveEndBtns()}</div></section>`;
-  else box.innerHTML = `<p class="joy-line five-line">${f.state === 'done' ? `🌱 오늘 ${C.FIVE_MIN}분 했어요 · <b>${esc(f.act)}</b>` : `<a href="#five">🌱 지금 ${C.FIVE_MIN}분만 해 볼까요?</a>`}</p>`;
+  const head = done => `${node(done)}<h2>${C.FIVE_MIN}분</h2>`;
+  box.hidden = false; box.classList.toggle('here', f.state !== 'done');
+  if (f.state === 'open' && run && run.fid === f.fid && run.endAt > Date.now()) box.innerHTML = `${head()}<a class="btn wide" href="#five">${esc(f.act)} · ${C.FIVE_MIN}분 하는 중</a>`;
+  else if (f.state === 'open') box.innerHTML = `${head()}<div class="five-q">${esc(f.act)} ${C.FIVE_MIN}분, 했나요?</div><div class="row two">${fiveEndBtns()}</div>`;
+  else if (f.state === 'done') box.innerHTML = `${head(true)}<p class="five-done-line">오늘 ${C.FIVE_MIN}분 했어요 · <b>${esc(f.act)}</b></p>`;
+  else box.innerHTML = `${head()}<a class="btn wide" href="#five">지금 ${C.FIVE_MIN}분만 해 볼까요?</a>`;
 }
+const fiveStepN = left => Math.max(0, Math.floor((fiveMs() - left) / (fiveMs() / (C.FIVE_MIN || 5))));
+// 다섯 걸음 (앱 v44) — 지난 분만큼 채워지고 끝에 스마일
+const fiveSteps = n => { const min = C.FIVE_MIN || 5; return `<div class="steps5" id="five-steps" data-n="${n}" role="img" aria-label="${min}분 가운데 ${n}분 지남">${
+  Array.from({ length: min }, (_, i) => (i ? '<s></s>' : '') + (i === min - 1 ? `<i class="end ${n >= min ? 'on' : ''}">${SMILE}</i>` : `<i class="${i < n ? 'on' : ''}"></i>`)).join('')}<span>${min}분</span></div>`; };
 function drawFive() {
   const box = $('#five'), date = today(), keep = {};
   for (const el of box.querySelectorAll('[data-keep]')) keep[el.id] = el.value;   // 다시 그려도 쓰던 글은 남긴다
   const f = fiveOf(state.events, date), run = ls.get('five'), eve = !!state.fiveEve, min = C.FIVE_MIN || 5;
-  const diary = `<div class="five-sec"><h2>✍️ 한 줄 일기</h2><textarea id="five-diary" data-keep rows="2" placeholder="지금 마음 한 줄"></textarea><button class="btn mt" data-act="five-diary-save">남기기</button></div>`;
+  const diary = `<div class="five-sec"><h2>한 줄 일기</h2><textarea id="five-diary" data-keep rows="2" placeholder="지금 마음 한 줄"></textarea><button class="btn mt" data-act="five-diary-save">남기기</button></div>`;
   let html;
   if (state.fiveWhy) {   // 기분 1~2를 남긴 직후 — 한 줄(건너뛰기 가능, AI 답 없음) → 5분 화면
     html = `<h2>무슨 일이 있었나요?</h2><input class="field" id="five-why" data-keep maxlength="200" placeholder="한 줄만. 안 적어도 돼요" enterkeyhint="done" autocomplete="off">
@@ -807,17 +855,17 @@ function drawFive() {
     const extra = f.kind === 'vision' ? `<div class="five-sec"><textarea id="five-vision" data-keep rows="5" placeholder="되고 싶은 어느 하루를 일기처럼 한 단락"></textarea><button class="btn mt" data-act="five-vision-save">그림에 더하기</button></div>`
       : f.kind === 'plan' ? fiveWeekBox() : '';
     html = `<div class="five-act">${esc(f.act)}</div>` + (left > 0
-      ? `<div class="timer" id="five-timer">${fmt(left)}</div><p class="muted small">화면을 닫아도 ${min}분 뒤에 알려 줘요</p>`
+      ? `${fiveSteps(fiveStepN(left))}<div class="timer" id="five-timer">${fmt(left)}</div><p class="muted small">화면을 닫아도 ${min}분 뒤에 알려 줘요</p>`
       : `<p class="five-q">${eve ? '했나요?' : `${min}분 지났어요`}</p><div class="row ${eve ? 'three' : 'two'}">${fiveEndBtns()}${eve ? '<button class="btn" data-act="five-end" data-r="못 했어요">못 했어요</button>' : ''}</div>`) + extra;
   } else if (f.state === 'done') {
-    html = `<p class="five-done">🌱 오늘 ${min}분 했어요</p><div class="five-act">${esc(f.act)}</div>${diary}`;
+    html = `${fiveSteps(min)}<p class="five-done">오늘 ${min}분 했어요</p><div class="five-act">${esc(f.act)}</div>${diary}`;
   } else if (f.state === 'missed' && eve && !state.fiveRetry) {
-    html = `${diary.replace('<div class="five-sec">', '<div>')}<p class="small mt"><button class="link" data-act="five-again">지금 ${min}분만 해 볼래요</button></p>`;
+    html = `${diary.replace('<div class="five-sec">', '<div>')}<button class="btn wide mt" data-act="five-again">지금 ${min}분만 해 볼래요</button>`;
   } else {
     const cands = fiveCands(date), c = cands[(state.fiveIdx || 0) % cands.length];
-    html = `${fiveVisionLine()}<div class="five-act">${esc(c.text)} <span class="five-min">${min}분만</span></div>
+    html = `${fiveVisionLine()}<div class="five-act">${esc(c.text)}</div>${fiveSteps(0)}
       <button class="btn primary wide big" data-act="five-go">${min}분 할게요</button>
-      <div class="row five-sub">${cands.length > 1 ? '<button class="link" data-act="five-other">다른 것</button>' : '<span></span>'}<button class="link small" data-act="five-week-open">✏️ 이번 주 일</button></div>
+      <div class="row five-sub">${cands.length > 1 ? '<button class="btn grow" data-act="five-other">다른 것</button>' : '<span></span>'}<button class="link small" data-act="five-week-open">이번 주 일 고치기</button></div>
       ${state.fiveEdit ? fiveWeekBox() : ''}${eve ? diary : ''}`;
   }
   box.innerHTML = html;
@@ -880,7 +928,7 @@ async function fiveClick(d) {
 }
 
 // ============ 화면 그리기 ============
-const VIEWS = { '': '지금 무엇이 필요할까?', rest: '🌿 쉬기', start: '▶ 시작하기', paper: '📚 오늘의 논문', log: '🧺 정리하기', run: '지금 5분', prun: '💚 약속', coach: '💬 코치', five: '🌱 5분' };
+const VIEWS = { '': '지금 무엇이 필요할까?', rest: '쉬기', start: '시작하기', paper: '오늘의 논문', log: '정리하기', run: '지금 5분', prun: '약속', coach: '코치', five: '5분' };
 const view = () => { const v = location.hash.replace('#', ''); return v in VIEWS ? v : ''; };
 
 async function renderSync() {
@@ -924,12 +972,12 @@ function pastPromiseCard(date) {
   for (const r of promiseResults()) if (r.date === date && !ps.some(p => p.id === r.id)) ps.push({ id: r.id, kind: r.kind, date, start: r.start, end: r.end });
   if (!ps.length) return '';
   ps.sort((a, b) => a.start.localeCompare(b.start));
-  return `<section class="card promise folded"><div class="next-head"><span>💚 어제 약속 ${ps.filter(p => promiseStatus(p).s === 'done').length}/${ps.length}</span></div>${promiseRows(date, ps)}</section>`;
+  return `<section class="card promise folded"><div class="next-head"><span class="hd">어제 약속 ${ps.filter(p => promiseStatus(p).s === 'done').length}/${ps.length}</span></div>${promiseRows(date, ps)}</section>`;
 }
 function drawLogPromises() {
   const date = logDate(), box = $('#log-promises');
   if (dayLocked(date) || (!selfcare().length && !daytypes())) { box.innerHTML = ''; return; }
-  box.innerHTML = logOffset() < 0 ? pastPromiseCard(date) : promiseCard(date);
+  box.innerHTML = logOffset() < 0 ? pastPromiseCard(date) : promiseCard(date, true);
 }
 // 이 날 먹은 것·메모 = PC 반영분 + 아직 반영되지 않은 폰 기록 (US-211)
 function dayRecords(date) {
@@ -1129,12 +1177,14 @@ function drawToday() {
   for (const g of goals) { if (!g.depth || !groups.length) groups.push({ top: g, kids: [] }); else groups[groups.length - 1].kids.push(g); }
   const left = groups.filter(x => !x.top.done).length, focus = focusGoal();
   groups.sort((a, b) => (b.top.text === focus) - (a.top.text === focus));   // 코치와 고른 "이것 하나만"은 맨 위로 (앱 v40)
-  $('#today-count').textContent = groups.length ? (left ? `${left}개 남음` : '다 했어요 👏') : '';
+  $('#today-count').textContent = groups.length ? (left ? `${left}개 남음` : '다 했어요') : '';
+  $('#node-today').innerHTML = node(groups.length > 0 && !left);
   const li = (g, move) => `<li class="${g.done ? 'done' : ''} ${g.depth ? 'sub' : ''} ${focus === g.text && !g.done ? 'focus' : ''}"><input type="checkbox" data-ti="${g.i}" ${g.done ? 'checked' : ''} aria-label="${esc(g.text)}"><span>${esc(g.text)}</span>${
-    move ? `<button class="link small t-move" data-tmove="${g.i}">내일로</button>` : ''}</li>`;
+    g.done ? `<em class="did${state.todayPop === g.text ? ' pop' : ''}">완료</em>` : ''}${move ? `<button class="link small t-move" data-tmove="${g.i}">내일로</button>` : ''}</li>`;
   // 끝낸 일은 아래로 — 남은 일이 먼저 보이게
   $('#today-list').innerHTML = [...groups.filter(x => !x.top.done), ...groups.filter(x => x.top.done)]
     .map(x => li(x.top, !x.top.done) + x.kids.map(k => li(k, false)).join('')).join('') || '<li class="muted small">오늘 할 일을 한 줄씩 적어 두면 여기서 체크해요.</li>';
+  state.todayPop = null;
 }
 // 💧 물 한 줄 — 누르면 한 잔. 몸무게는 처음 화면에 두지 않는다(호호 2026-11-20) → 🧺 몸 탭의 그래프
 const waterGoal = () => (state.snap && state.snap.trend && state.snap.trend.waterGoal) || C.WATER_GOAL || 7;
@@ -1142,7 +1192,8 @@ function drawWater() {
   const el = $('#water-line'), date = today();
   el.hidden = dayLocked(date); if (el.hidden) return;
   const n = +bodyNow(date).water || 0, goal = waterGoal();
-  el.innerHTML = `<span>💧 물 <b>${n}</b>/${goal}잔${n >= goal ? ' ✓' : ''}</span><button class="chip-btn num" data-act="water-plus" aria-label="물 한 잔 더">+</button>`;
+  el.innerHTML = `<b>물</b><small>${n}/${goal}잔</small><div class="cups" aria-hidden="true">${
+    Array.from({ length: Math.max(goal, n) }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div><button class="btn" data-act="water-plus" aria-label="물 한 잔 더">+ 한 잔</button>`;
 }
 function drawHome() {
   drawToday(); drawWater(); drawFiveHome();
@@ -1163,14 +1214,17 @@ function drawHome() {
     nc.innerHTML = `<div class="next-head"><span class="muted small">이어서 할 첫 행동 · ${esc(nx.status)}${nx.when ? ' ' + esc(nx.when) : ''}</span>
         <button class="link small" data-act="redo" data-tid="${nx.id}">다시 정하기</button></div>
       <div class="next-title">${esc(nx.title)}</div>
-      ${step ? `<div class="next-step">${step.pc ? '💻 ' : ''}${esc(step.text)}${step.min ? ` <span class="muted">(${step.min}분)</span>` : ''}</div>` : ''}
-      <div class="row two"><button class="btn done" data-act="task-done" data-tid="${nx.id}">✓ 했어요</button><button class="btn primary" data-act="run" data-tid="${nx.id}">▶ 5분 시작</button></div>`;
+      ${step ? `<div class="next-step">${step.pc ? 'PC · ' : ''}${esc(step.text)}${step.min ? ` <span class="muted">(${step.min}분)</span>` : ''}</div>` : ''}
+      <div class="row two"><button class="btn" data-act="task-done" data-tid="${nx.id}">✓ 했어요</button><button class="btn primary" data-act="run" data-tid="${nx.id}">▶ 5분 시작</button></div>`;
   }
   const up = upcomingTasks();
-  $('#plan-line').innerHTML = up.length ? `<a href="#start">⏰ 예약 ${up.length}개 · 다음 ${esc(up[0].when)} ${esc(up[0].title)}</a>` : '';
+  $('#plan-line').innerHTML = up.length ? `<a href="#start">예약 ${up.length}개 · 다음 ${esc(up[0].when)} ${esc(up[0].title)}</a>` : '';
   $('#menu-paper-sub').textContent = readingSub();
-  const n = todays('joy').length;
-  $('#joy-line').innerHTML = n ? `✨ 오늘의 작은 즐거움 <b>${n}</b>개` : `<a href="#log">✨ 오늘의 작은 즐거움, 하나 남겨 볼까요?</a>`;
+  // 루틴 정거장의 즐거움 칸 (앱 v44) — + 한 줄을 누르면 입력 칸이 펼쳐진다
+  const joys = todays('joy');
+  $('#rec-wrap').hidden = dayLocked(today());
+  $('#joy-tile').innerHTML = `<b>즐거움</b><small>${joys.length ? `${joys.length}개` : ''}</small><p>${joys.length ? esc(joys[0].payload.text) : '아직 없음'}</p><button class="btn" data-act="joy-open">+ 한 줄</button>`;
+  $('#joy-row').hidden = !state.joyOpen;
 }
 
 // 돌아보기 카드 (처음 화면·실행 화면 공용) — 1~2번 터치. "나중에"는 한 번으로 닫히고 다시 묻지 않는다
@@ -1233,12 +1287,12 @@ function drawRestJoys() {
   }
   const old = $('#calm-memo'), draft = old ? old.value : '';   // 칩을 눌러 다시 그려도 쓰던 글은 남긴다
   // ✍️ 한 줄 일기 (앱 v35) — 기쁨을 고를 기운도 없는 날의 가장 낮은 문턱. 🌿 조용한 날 알림(#calm)으로 오면 펼쳐져 있다
-  const diary = r.diary ? `<h2>✍️ 한 줄 일기</h2><p class="muted small">한 줄이면 오늘은 기록한 날이에요</p><textarea id="calm-memo" rows="2" placeholder="지금 마음 한 줄"></textarea>
+  const diary = r.diary ? `<h2>한 줄 일기</h2><p class="muted small">한 줄이면 오늘은 기록한 날이에요</p><textarea id="calm-memo" rows="2" placeholder="지금 마음 한 줄"></textarea>
     <button class="btn primary mt" data-act="calm-save">남기기</button><hr class="joy-sep">` : '';
-  const list = all.length ? `<h2>✨ 기쁨 목록</h2><p class="muted small">하나 골라서 지금 하기</p><div class="pick">
+  const list = all.length ? `<h2>기쁨 목록</h2><p class="muted small">하나 골라서 지금 하기</p><div class="pick">
     ${r.joys.map(i => `<button class="pick-btn" data-label="${esc(all[i].text)}"><b>${esc(all[i].text)}</b>${all[i].group ? `<span class="pick-sub">${esc(all[i].group)}</span>` : ''}</button>`).join('')}
-    </div>${all.length > JOY_SHOW ? '<div class="mt"><button class="link" data-act="joy-shuffle">🔀 다른 기쁨 보기</button></div>' : ''}` : '';
-  const ask = r.diary ? '' : '<div class="mt"><button class="link" data-act="calm-open">✍️ 고르기 어려우면 일기라도 한 줄 써 봐요</button></div>';
+    </div>${all.length > JOY_SHOW ? '<div class="mt"><button class="link" data-act="joy-shuffle">다른 기쁨 보기</button></div>' : ''}` : '';
+  const ask = r.diary ? '' : '<div class="mt"><button class="link" data-act="calm-open">고르기 어려우면 일기라도 한 줄 써 봐요</button></div>';
   box.innerHTML = `${diary}${list}${ask}<hr class="joy-sep">`;
   if (draft && $('#calm-memo')) $('#calm-memo').value = draft;
 }
@@ -1256,7 +1310,7 @@ function drawRest() {
       ${now.steps && now.steps.length ? `<ol class="rsteps">${now.steps.map((s, i) => `<li><button class="rstep ${s.done ? 'done' : ''}" data-rstep="${i}"><span class="ck">${s.done ? '✓' : ''}</span>${esc(s.text)}${s.min ? ` <small>${s.min}분</small>` : ''}</button></li>`).join('')}</ol>` : ''}
       ${now.ending ? `${now.timeUp ? `<div class="time-up">⏰ ${now.min}분 다 쉬었어요</div>` : ''}<h2 class="mt">회복됐나요?</h2>
         <div class="chips">${['그렇다', '조금', '아니다'].map(f => `<button class="chip-btn" data-felt="${f}">${f}</button>`).join('')}</div>
-        ${now.timeUp ? '<button class="link mt" data-act="rest-more">🌿 5분 더 쉬기</button>' : ''}`
+        ${now.timeUp ? '<button class="link mt" data-act="rest-more">5분 더 쉬기</button>' : ''}`
         : `<div class="row"><button class="btn" data-act="rest-close">그냥 닫기</button><button class="btn primary" data-act="rest-end">끝났어요</button></div>`}`;
     return;
   }
@@ -1270,7 +1324,7 @@ function drawRest() {
   const cands = restCands(r.energy, r.time);
   const items = cands.length ? cands.map(restPickBtn) : REST_TABLE[r.energy][r.time].map(x => `<button class="pick-btn" data-label="${esc(x)}">${esc(x)}</button>`);
   box.innerHTML = `<h2 class="mt">이건 어때요?</h2><p class="muted small">첫 동작 하나만 하면 시작이에요.</p><div class="pick">
-    ${reserved ? `<button class="pick-btn reserved" data-label="${esc(reserved)}">📌 예약해 둔 쉼: ${esc(reserved)}</button>` : ''}
+    ${reserved ? `<button class="pick-btn reserved" data-label="${esc(reserved)}">예약해 둔 쉼: ${esc(reserved)}</button>` : ''}
     ${items.join('')}
     </div><button class="link mt" ${activities().some(a => a.id === 'phone') ? 'data-rest-act="phone"' : 'data-label="휴대폰으로 쉬기"'}>📱 휴대폰으로 쉴래요</button>`;
 }
@@ -1303,7 +1357,7 @@ function drawStart() {
       <div class="chips small-chips">${[...(tpl.act ? [tpl] : []), ...baseTemplates()].map(t => `<button class="chip-btn ${t.id === f.kind ? 'on' : ''}" data-kind="${t.id}">${esc(t.name)}</button>`).join('')}</div>
       <p class="muted small mt">걸리는 게 있다면 (선택)</p>
       <div class="chips small-chips">${OBSTACLES.map(o => `<button class="chip-btn ${o === f.obstacle ? 'on' : ''}" data-obstacle="${o}">${o}</button>`).join('')}</div>
-      <div class="chips small-chips mt"><button class="chip-btn ${f.device === 'phone' ? 'on' : ''}" data-device="phone">📱 폰만</button><button class="chip-btn ${f.device === 'pc' ? 'on' : ''}" data-device="pc">💻 PC 있음</button></div>
+      <div class="chips small-chips mt"><button class="chip-btn ${f.device === 'phone' ? 'on' : ''}" data-device="phone">폰만</button><button class="chip-btn ${f.device === 'pc' ? 'on' : ''}" data-device="pc">PC 있음</button></div>
       <h2 class="mt">첫 행동</h2>
       <ol class="steps">${f.steps.map((s, i) => `<li class="${s.done ? 'done' : ''}">
         <textarea class="field step-text" data-step="${i}" rows="1" aria-label="단계 ${i + 1}">${esc(s.text)}</textarea>
@@ -1633,7 +1687,7 @@ function drawPrun() {
       ${r.praise && now < 2500 ? `<div class="praise" style="animation-delay:-${now}ms">${esc(r.praise)}</div>` : ''}
       <p class="muted">${hmOf(r.startedAt)} 시작 · 하는 중</p>
       ${step ? `<div class="run-step">먼저: ${esc(step)}</div>` : ''}
-      <button class="btn primary wide big mt" data-act="prun-end">✅ 종료했어요</button>
+      <button class="btn primary wide big mt" data-act="prun-end">종료했어요</button>
       <button class="link small mt p-elapsed" data-act="prun-elapsed">${shown ? `⏱ ${esc(elapsedText(now))}` : '⏱ 얼마나 됐지?'}</button>
       <div class="p-run-links"><button class="link" data-act="prun-cancel">잘못 눌렀어요</button><button class="link" data-act="prun-leave">처음 화면으로</button></div>`;
     return;
@@ -1647,8 +1701,8 @@ function drawPrun() {
     ${steps.length ? `<div class="p-steps">${steps.map((x, i) => `<button class="p-step ${done.includes(i) ? 'done' : ''} ${i === cur ? 'cur' : ''}" data-pstep="${i}" aria-pressed="${done.includes(i)}">
       <span class="p-box" aria-hidden="true"></span><span class="p-step-t">${esc(x.text)}${x.min ? ` <span class="muted small">${x.min}분</span>` : ''}</span>${i === cur ? '<span class="p-step-ok">완료</span>' : ''}</button>`).join('')}</div>` : ''}
     <button class="link small mt p-elapsed" data-act="prun-elapsed">${elapsed ? `⏱ ${esc(elapsedText(since))}` : '⏱ 얼마나 됐지?'}</button>
-    ${allDone ? `${steps.length ? '<p class="p-more">더 해도 좋아요. 끝나면 눌러 주세요.</p>' : ''}<button class="btn primary wide big mt" data-act="prun-end">✅ 종료했어요</button>`
-      : '<button class="link mt" data-act="prun-end">오늘은 여기까지 (종료)</button>'}
+    ${allDone ? `${steps.length ? '<p class="p-more">더 해도 좋아요. 끝나면 눌러 주세요.</p>' : ''}<button class="btn primary wide big mt" data-act="prun-end">종료했어요</button>`
+      : '<button class="btn wide mt" data-act="prun-end">오늘은 여기까지 (종료)</button>'}
     <button class="link mt" data-act="prun-leave">처음 화면으로 (하는 중으로 둘게요)</button>`;
 }
 const prunSteps = (r, k, small) => (r.useSmall ? (small ? [{ text: small }] : []) : k.steps || []);
@@ -1670,7 +1724,7 @@ function prunResultCard(r, k) {
     <p class="muted small">${r.late ? '시작한 지 오래됐어요. 언제 끝났어요?' : '끝'}</p>
     <div class="chips small-chips">${r.late ? chip('custom', '직접') + chip('null', '기억 안 나요') : chip(0, '방금') + chip(15, '15분 전', before(15)) + chip(30, '30분 전', before(30)) + chip('custom', '직접')}</div>${custom}
     <input class="field mt p-note" data-note="prun" maxlength="100" aria-label="무엇을 했어요" placeholder="무엇을 했어요? (비워도 돼요)" value="${esc(r.rNote || '')}">
-    ${isStudyKind(r.kind) ? `<div class="chips small-chips"><button class="chip-btn ${r.rPaper ? 'on' : ''}" data-rpaper>📄 논문 먼저 읽었어요</button></div>` : ''}
+    ${isStudyKind(r.kind) ? `<div class="chips small-chips"><button class="chip-btn ${r.rPaper ? 'on' : ''}" data-rpaper>논문 먼저 읽었어요</button></div>` : ''}
     <label class="p-small"><input type="checkbox" data-rsmall ${r.rSize === 'small' ? 'checked' : ''}> 작게 했어요</label>
     <button class="btn primary wide big mt" data-act="prun-save">저장</button></div>`;
 }
@@ -1712,13 +1766,13 @@ function promiseStatus(p) {
   return { s: now < hmMin(p.start) ? 'before' : now < hmMin(p.end) ? 'open' : 'past' };
 }
 function promiseRow(p) {
-  const k = kindOf(p.kind) || { name: '약속', emoji: '💚' }, st = promiseStatus(p), name = `${esc(k.emoji)} ${esc(pName(p))}`;
+  const k = kindOf(p.kind) || { name: '약속', emoji: '💚' }, st = promiseStatus(p), name = esc(pName(p));
   const redo = `<button class="link small" data-act="promise-undo" data-id="${esc(p.id)}">다시</button>`;
   if (st.s === 'done') {
     const time = st.time != null ? st.time : st.startAt ? hmOf(st.startAt) + (st.endAt ? `~${hmOf(st.endAt)}` : ' 시작') : '';
     const bits = [time, st.min ? `${st.min}분` : '', st.size === 'small' ? '작게' : '', st.note].filter(Boolean).join(' · ');
     const fix = dayLocked(p.date) ? '' : `<button class="link small" data-act="pfix-open" data-id="${esc(p.id)}">고치기</button>`;   // US-303
-    return `<div class="p-now done"><span class="p-now-t">✅ ${name}</span><span class="p-now-w">${esc(bits)} ${fix}${redo}</span></div>${state.pfix && state.pfix.id === p.id ? promiseFixForm() : ''}`;
+    return `<div class="p-now done"><span class="p-now-t">✓ ${name}</span><span class="p-now-w">${esc(bits)} ${fix}${redo}</span></div>${state.pfix && state.pfix.id === p.id ? promiseFixForm() : ''}`;
   }
   if (st.s === 'doing') return `<div class="p-now"><span class="p-now-t">${name}</span><span class="p-now-w">${hmOf(st.startAt)} 시작 <button class="link small" data-act="promise-go" data-id="${esc(p.id)}">이어 보기</button></span></div>`;
   if (st.s === 'skip') return `<div class="p-now skip"><span class="p-now-t">${name}</span><span class="p-now-w">안 했어요${st.reason ? ` · ${esc(st.reason)}` : ''} ${redo}</span></div>`;
@@ -1730,7 +1784,7 @@ function promiseRow(p) {
 }
 // 지난번 줄은 약속 이름 바로 아래에 붙인다(v33) — 버튼 아래 오른쪽에 두면 다음 약속 것처럼 보였다
 function withHist(html, hist) { const i = html.indexOf('</div>') + 6; return hist ? html.slice(0, i) + hist + html.slice(i) : html; }
-function promiseRows(date, ps) { return date <= today() && ps.length ? `<div class="p-rows">${ps.map(p => withHist(promiseRow(p), promiseHist(p))).join('')}</div>${date === today() ? promiseGrass() : ''}` : ''; }
+function promiseRows(date, ps, grass = true) { return date <= today() && ps.length ? `<div class="p-rows">${ps.map(p => withHist(promiseRow(p), promiseHist(p))).join('')}</div>${grass && date === today() ? promiseGrass() : ''}` : ''; }
 // 지난번 10.29 · 40분 · 이번 주 2회 (US-209) — 기록이 없으면 줄을 뺀다
 function promiseHist(p) {
   const mine = promiseResults().filter(r => r.kind === p.kind);
@@ -1772,7 +1826,7 @@ function dayHmAt(date, hm) {
 function promiseDoneForm(p) {
   const f = state.pdone;
   return `<div class="p-done-form"><input class="field p-note" data-note="pdone" maxlength="100" aria-label="무엇을 했어요" placeholder="무엇을 했어요? (비워도 돼요)" value="${esc(f.note)}">
-    ${p && isStudyKind(p.kind) ? `<div class="chips small-chips"><button class="chip-btn ${f.paper ? 'on' : ''}" data-pdpaper>📄 논문 먼저 읽었어요</button></div>` : ''}
+    ${p && isStudyKind(p.kind) ? `<div class="chips small-chips"><button class="chip-btn ${f.paper ? 'on' : ''}" data-pdpaper>논문 먼저 읽었어요</button></div>` : ''}
     <label class="p-small"><input type="checkbox" data-pdsmall ${f.size === 'small' ? 'checked' : ''}> 작게 했어요</label>
     <div class="row"><button class="btn" data-act="pdone-cancel">그만두기</button><button class="btn primary" data-act="pdone-save">저장</button></div></div>`;
 }
@@ -1884,7 +1938,8 @@ function clock() {
   // 🌱 5분: 화면에 남은 시간만 흐른다(소리 없음). 다 되면 끝 버튼으로 바꾼다
   const fr = ls.get('five');
   if (fr && !fr.up) {
-    if (now < fr.endAt) { if (view() === 'five') { active = true; const el = $('#five-timer'); if (el) el.textContent = fmt(fr.endAt - now); } }
+    if (now < fr.endAt) { if (view() === 'five') { active = true; const el = $('#five-timer'); if (el) el.textContent = fmt(fr.endAt - now);
+      const sp = $('#five-steps'), n = fiveStepN(fr.endAt - now); if (sp && +sp.dataset.n !== n) sp.outerHTML = fiveSteps(n); } }
     else { ls.set('five', { ...fr, up: true }); if (view() === 'five') drawFive(); else if (view() === '') drawFiveHome(); }
   }
   // 처음 화면: 예약해 둔 시각이 되면 이어서 할 일 카드를 새로 그린다 (15초마다 확인)
@@ -2154,7 +2209,7 @@ function convBubbles(c, { live = null, readonly = false } = {}) {
     if (m.role !== 'assistant' || m.local) return;
     const wk = coachWeekGoals(m.content);
     if (wk.length) out.push(`<ul class="coach-wk">${wk.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` + (m.wk ? '<p class="coach-done">📌 이번 주 목표에 저장했어요</p>'
-      : m === ai && !live ? `<div class="coach-acts"><button class="btn soft" data-act="coach-wk">📌 이번 주 목표로 저장</button></div>` : ''));
+      : m === ai && !live ? `<div class="coach-acts"><button class="btn soft" data-act="coach-wk">이번 주 목표로 저장</button></div>` : ''));
     if (m.done) out.push(`<p class="coach-done">✔ ${esc(m.done)}</p>`);
     else if (m === ai && !live) {
       const acts = coachActions(m.content, c.refs);
@@ -2466,7 +2521,11 @@ $('#main').addEventListener('click', async e => {
     toast(d.pmove === 'car' ? '🌙 회복 날로 바꿨어요. 연구 알림은 뺐어요' : '🚌 셔틀 날이에요. 연구 블록 알림을 걸었어요');
     syncPromisePush(); return;
   }
-  if (d.act === 'promise-ok') { await confirmPromises(d.date); return; }
+  if (d.act === 'rt-open') { state.rtOpen = state.rtOpen === d.id ? null : d.id; state.pdone = null; state.pskip = null; state.pfix = null; drawPromises(); return; }
+  if (d.act === 'rt-done') { state.pskip = null; state.pfix = null; state.rtOpen = null; state.pdone = { id: d.id, size: 'full', note: '' }; await savePromiseDone(); return; }
+  if (d.act === 'rt-draft') { const k = `${d.pd}:${d.i}`; state.rtDraft = state.rtDraft === k ? null : k; drawPromises(); return; }
+  if (d.act === 'joy-open') { state.joyOpen = !state.joyOpen; $('#joy-row').hidden = !state.joyOpen; if (state.joyOpen) $('#joy-home-in').focus(); return; }
+  if (d.act === 'promise-ok') { state.rtDraft = null; await confirmPromises(d.date); return; }
   if (d.act === 'open-settings') { $('#btn-settings').click(); return; }   // record → render → 접힌 한 줄
   if (d.act === 'promise-edit') { state.pedit = d.date; delete (state.pdrafts || {})[d.date]; drawPromises(); return; }
   if (d.act === 'promise-cancel') { state.pedit = null; delete (state.pdrafts || {})[d.date]; drawPromises(); return; }
@@ -2598,6 +2657,7 @@ $('#main').addEventListener('keydown', e => {
   if (e.key !== 'Enter' || e.isComposing) return;
   if (e.target.id === 'flow-title') { e.preventDefault(); document.querySelector('[data-act="flow-new"]').click(); }
   if (e.target.id === 'joy') { e.preventDefault(); $('#btn-joy').click(); }
+  if (e.target.id === 'joy-home-in') { e.preventDefault(); $('#btn-joy-home').click(); }
   if (e.target.id === 'five-week-in') { e.preventDefault(); fiveClick({ act: 'five-week-add' }); }
   if (e.target.id === 'five-why') { e.preventDefault(); fiveClick({ act: 'five-why-save' }); }
   if (e.target.dataset.step !== undefined) e.preventDefault();   // 단계는 한 문장 — 줄바꿈 대신 칸이 알아서 늘어난다
@@ -2608,6 +2668,10 @@ $('#btn-reconnect').onclick = () => dbx.login();
 $('#btn-joy').onclick = async () => {
   const text = $('#joy').value.trim(); if (!text) return;
   await record('joy', { text }); $('#joy').value = ''; toast('✨ 남겼어요');
+};
+$('#btn-joy-home').onclick = async () => {
+  const text = $('#joy-home-in').value.trim(); if (!text) return;
+  state.joyOpen = false; await record('joy', { text }); $('#joy-home-in').value = ''; toast('남겼어요');
 };
 $('#btn-quick').onclick = async () => {
   const tab = quickTab();
@@ -2633,7 +2697,7 @@ $('#did-list').onchange = async e => {
 };
 $('#today-list').onchange = async e => {
   const i = +e.target.dataset.ti, g = goalsFor(today())[i], done = e.target.checked;
-  if (g) { await record('goal-set', { text: g.text, index: i, done }); await coachGoalChecked(g.text, done); }
+  if (g) { state.todayPop = done ? g.text : null; await record('goal-set', { text: g.text, index: i, done }); await coachGoalChecked(g.text, done); }
 };
 const addToday = async () => {
   const text = $('#today-in').value.replace(/\s+/g, ' ').trim(); if (!text) return;
