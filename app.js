@@ -5,7 +5,7 @@
 'use strict';
 
 const C = window.COACH_CONFIG;
-const APP_VERSION = 'v45';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
+const APP_VERSION = 'v46';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const p2 = n => String(n).padStart(2, '0');
@@ -1223,7 +1223,7 @@ function drawHome() {
   // 루틴 정거장의 즐거움 칸 (앱 v44) — + 한 줄을 누르면 입력 칸이 펼쳐진다
   const joys = todays('joy');
   $('#rec-wrap').hidden = dayLocked(today());
-  $('#joy-tile').innerHTML = `<b>즐거움</b><small>${joys.length ? `${joys.length}개` : ''}</small><p>${joys.length ? esc(joys[0].payload.text) : '아직 없음'}</p><button class="btn" data-act="joy-open">+ 한 줄</button>`;
+  $('#joy-tile').innerHTML = `<b>즐거움</b><small>${joys.length ? `${joys.length}개` : ''}</small><div class="hearts" role="img" aria-label="오늘 남긴 즐거움 ${joys.length}개">${joys.length ? '<i>♥</i>'.repeat(joys.length) : '<i class="off">♡</i>'}</div><button class="btn" data-act="joy-open">+ 한 줄</button>`;
   $('#joy-row').hidden = !state.joyOpen;
 }
 
@@ -1830,7 +1830,6 @@ function promiseDoneForm(p) {
   const f = state.pdone;
   return `<div class="p-done-form"><input class="field p-note" data-note="pdone" maxlength="100" aria-label="무엇을 했어요" placeholder="무엇을 했어요? (비워도 돼요)" value="${esc(f.note)}">
     ${p && isStudyKind(p.kind) ? `<div class="chips small-chips"><button class="chip-btn ${f.paper ? 'on' : ''}" data-pdpaper>논문 먼저 읽었어요</button></div>` : ''}
-    <label class="p-small"><input type="checkbox" data-pdsmall ${f.size === 'small' ? 'checked' : ''}> 작게 했어요</label>
     <div class="row"><button class="btn" data-act="pdone-cancel">그만두기</button><button class="btn primary" data-act="pdone-save">저장</button></div></div>`;
 }
 async function savePromiseDone() {
@@ -1861,7 +1860,6 @@ function promiseFixForm() {
   // 앱 v37: 시각 칸은 뺐다. 예전에 남긴 시각(f.s·f.e)은 그대로 다시 보내 타임라인이 바뀌지 않는다
   return `<div class="p-done-form">
     <input class="field p-note" data-note="pfix" maxlength="100" aria-label="무엇을 했어요" placeholder="무엇을 했어요? (비워도 돼요)" value="${esc(f.note)}">
-    <label class="p-small"><input type="checkbox" data-pfsmall ${f.size === 'small' ? 'checked' : ''}> 작게 했어요</label>
     <div class="row"><button class="btn" data-act="pfix-cancel">그만두기</button><button class="btn primary" data-act="pfix-save">저장</button></div></div>`;
 }
 async function savePromiseFix() {
