@@ -3,8 +3,8 @@
   var skip = false;
   try {
     var d = new Date(), day = d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
-    skip = location.search.length > 1 || location.hash.length > 1 || localStorage.getItem('coach.splash') === day;
-    if (!skip) localStorage.setItem('coach.splash', day);
+    skip = location.search.length > 1 || location.hash.length > 1 || localStorage.getItem('coach.splashDay') === day;
+    if (!skip) localStorage.setItem('coach.splashDay', day);
   } catch (e) { skip = true; }
   if (skip) document.documentElement.classList.add('no-splash');
 })();
