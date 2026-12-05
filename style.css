@@ -544,3 +544,14 @@ i.st-stamp { cursor: default; }
 .steps5 i.end svg { display: block; width: 100%; height: 100%; }
 .steps5 s { flex: 1; border-top: 1.5px dashed var(--trail); }
 .steps5 span { margin-left: 8px; }
+
+/* ===== v48: 시작 화면 (새로 열 때 한 번, splash.js) ===== */
+:root { --splash-hold: 1.1s; --splash-fade: .35s; }
+#splash { position: fixed; inset: 0; z-index: 999; background: var(--yel); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; text-align: center; pointer-events: none; animation: splash-out var(--splash-fade) ease var(--splash-hold) forwards; }
+#splash svg { width: 148px; height: 148px; transform: rotate(-8deg); animation: splash-pop .45s cubic-bezier(.3,1.5,.5,1) both; }
+#splash b { font-family: var(--head); font-weight: 400; font-size: 44px; line-height: 1.15; color: var(--ink); }
+#splash span { font-size: 15px; font-weight: 700; color: var(--ink); }
+.no-splash #splash { display: none; }
+@keyframes splash-out { to { opacity: 0; visibility: hidden; } }
+@keyframes splash-pop { from { transform: rotate(-8deg) scale(.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #splash svg { animation: none; } }
