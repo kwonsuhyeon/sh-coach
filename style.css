@@ -512,6 +512,13 @@ i.st-stamp { cursor: default; }
 .tile .cups { margin: 8px 0; min-height: 21px; align-items: center; }
 .tile p { margin: 6px 0 8px; min-height: 21px; font-size: 13px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tile .btn { width: 100%; padding: 8px; min-height: var(--tap); }
+.rt-panel .p-acts { margin: 8px 0 0; }
+.p-rows .p-done-form .row .btn { flex: 1; }
+.p-rows .p-now.done .p-now-t, .p-rows .p-now.skip .p-now-t { color: var(--ink); }
+.rt-panel .p-now.done .p-now-t, .rt-panel .p-now.skip .p-now-t { color: var(--ink); }
+.five-fix { margin: 6px 0 0; text-align: right; }
+.rt-panel .p-done-form .row .btn { flex: 1; }
+.rt-panel .p-done-form { padding-bottom: 0; }
 #joy-row { margin-top: 4px; }
 #joy-row[hidden] { display: none; }
 .tile .cups { gap: 4px; }

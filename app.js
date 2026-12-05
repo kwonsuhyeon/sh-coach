@@ -5,7 +5,7 @@
 'use strict';
 
 const C = window.COACH_CONFIG;
-const APP_VERSION = 'v44';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
+const APP_VERSION = 'v45';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const p2 = n => String(n).padStart(2, '0');
@@ -581,7 +581,7 @@ function rtTile(p) {
   return `<div class="st ${st.s}${open ? ' on' : ''}"><button class="st-name" data-act="rt-open" data-id="${id}" aria-expanded="${open}"><b>${name}</b><small>${esc(sub)}</small></button>
     <button class="st-stamp" data-act="${done || st.s === 'doing' ? 'rt-open' : 'rt-done'}" data-id="${id}" aria-label="${name} ${done ? '완료함' : '완료'}">${done ? SMILE : ''}</button></div>`;
 }
-const rtPanel = ps => { const p = ps.find(x => x.id === state.rtOpen && x.date <= today()); return p ? `<div class="rt-panel">${withHist(promiseRow(p), promiseHist(p))}</div>` : ''; };
+const rtPanel = ps => { const p = ps.find(x => x.id === state.rtOpen && x.date <= today()); return p ? `<div class="rt-panel">${withHist(promiseRow(p, true), promiseHist(p))}</div>` : ''; };
 function routineBlock(date) {
   const label = date === today() ? '오늘' : '내일', set = promiseSet(date), rs = researchPromises(date);
   const head = (t, link = '') => `<div class="rt-head"><span class="sub">${esc(t)}</span>${link}</div>`;
@@ -865,7 +865,7 @@ function drawFive() {
     const cands = fiveCands(date), c = cands[(state.fiveIdx || 0) % cands.length];
     html = `${fiveVisionLine()}<div class="five-act">${esc(c.text)}</div>${fiveSteps(0)}
       <button class="btn primary wide big" data-act="five-go">${min}분 할게요</button>
-      <div class="row five-sub">${cands.length > 1 ? '<button class="btn grow" data-act="five-other">다른 것</button>' : '<span></span>'}<button class="link small" data-act="five-week-open">이번 주 일 고치기</button></div>
+      ${cands.length > 1 ? '<button class="btn wide mt" data-act="five-other">다른 것</button>' : ''}<div class="five-fix"><button class="link small" data-act="five-week-open">이번 주 일 고치기</button></div>
       ${state.fiveEdit ? fiveWeekBox() : ''}${eve ? diary : ''}`;
   }
   box.innerHTML = html;
@@ -1765,17 +1765,20 @@ function promiseStatus(p) {
   const now = nowDayMin();
   return { s: now < hmMin(p.start) ? 'before' : now < hmMin(p.end) ? 'open' : 'past' };
 }
-function promiseRow(p) {
+// btns = 처음 화면 루틴 칸의 펼침: 곁동작(고치기·다시·이어 보기)도 맨 아래 버튼 줄에 둔다 — 어느 상태든 버튼 자리가 같다
+function promiseRow(p, btns = true) {
   const k = kindOf(p.kind) || { name: '약속', emoji: '💚' }, st = promiseStatus(p), name = esc(pName(p));
-  const redo = `<button class="link small" data-act="promise-undo" data-id="${esc(p.id)}">다시</button>`;
+  // 루틴 펼침에서는 고치기·다시를 [수정] 하나로 (2026-12-06 호호) — 완료 취소는 수정 칸 안의 작은 글씨
+  const redo = `<button class="${btns ? 'btn' : 'link small'}" data-act="promise-undo" data-id="${esc(p.id)}">${btns ? '수정' : '다시'}</button>`;
+  const acts = h => (btns && h ? `<div class="row two p-acts">${h}</div>` : '');
   if (st.s === 'done') {
     const time = st.time != null ? st.time : st.startAt ? hmOf(st.startAt) + (st.endAt ? `~${hmOf(st.endAt)}` : ' 시작') : '';
     const bits = [time, st.min ? `${st.min}분` : '', st.size === 'small' ? '작게' : '', st.note].filter(Boolean).join(' · ');
-    const fix = dayLocked(p.date) ? '' : `<button class="link small" data-act="pfix-open" data-id="${esc(p.id)}">고치기</button>`;   // US-303
-    return `<div class="p-now done"><span class="p-now-t">✓ ${name}</span><span class="p-now-w">${esc(bits)} ${fix}${redo}</span></div>${state.pfix && state.pfix.id === p.id ? promiseFixForm() : ''}`;
+    const fix = dayLocked(p.date) ? '' : `<button class="${btns ? 'btn' : 'link small'}" data-act="pfix-open" data-id="${esc(p.id)}">${btns ? '수정' : '고치기'}</button>`;   // US-303
+    return `<div class="p-now done"><span class="p-now-t">✓ ${name}</span><span class="p-now-w">${esc(bits)} ${btns ? '' : fix + redo}</span></div>${state.pfix && state.pfix.id === p.id ? promiseFixForm() + (btns ? `<div class="five-fix"><button class="link small" data-act="promise-undo" data-id="${esc(p.id)}">완료 취소</button></div>` : '') : acts(fix || redo)}`;
   }
-  if (st.s === 'doing') return `<div class="p-now"><span class="p-now-t">${name}</span><span class="p-now-w">${hmOf(st.startAt)} 시작 <button class="link small" data-act="promise-go" data-id="${esc(p.id)}">이어 보기</button></span></div>`;
-  if (st.s === 'skip') return `<div class="p-now skip"><span class="p-now-t">${name}</span><span class="p-now-w">안 했어요${st.reason ? ` · ${esc(st.reason)}` : ''} ${redo}</span></div>`;
+  if (st.s === 'doing') return `<div class="p-now"><span class="p-now-t">${name}</span><span class="p-now-w">${hmOf(st.startAt)} 시작 ${btns ? '' : `<button class="link small" data-act="promise-go" data-id="${esc(p.id)}">이어 보기</button>`}</span></div>${acts(`<button class="btn" data-act="promise-go" data-id="${esc(p.id)}">이어 보기</button>`)}`;
+  if (st.s === 'skip') return `<div class="p-now skip"><span class="p-now-t">${name}</span><span class="p-now-w">안 했어요${st.reason ? ` · ${esc(st.reason)}` : ''} ${btns ? '' : redo}</span></div>${acts(redo)}`;
   // 약속 = ✓ 했어요 · 안 했어요 두 개 (앱 v37, 2026-11-21 호호) — ▶ 시작은 거의 안 써서 뺐다. 시간은 CSV 한 곳에서만 센다
   const did = `<div class="row two p-acts"><button class="btn" data-act="pdone-open" data-id="${esc(p.id)}">✓ 했어요</button><button class="btn" data-act="pskip-open" data-id="${esc(p.id)}">안 했어요</button></div>`;
   const form = state.pdone && state.pdone.id === p.id ? promiseDoneForm(p) : state.pskip && state.pskip.id === p.id ? promiseSkipForm() : '';
