@@ -5,7 +5,7 @@
 'use strict';
 
 const C = window.COACH_CONFIG;
-const APP_VERSION = 'v50';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
+const APP_VERSION = 'v51';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const p2 = n => String(n).padStart(2, '0');
@@ -485,92 +485,66 @@ function freeSlots() {
 const hmMin = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + (m || 0); };
 const minHm = m => `${p2(Math.floor(m / 60))}:${p2(m % 60)}`;
 
-// ============ 💚 나와의 약속 — PRD: tasks/prd-selfcare-promise-push.md US-004 ============
-// 종류·요일·기본 창은 PC wiki/coach/selfcare.md(요약 selfcare). 아침에 한 번 [이대로 약속하기] → promise-set 이벤트.
-// 21시 뒤(새벽 3시 전까지)에는 같은 카드가 "내일의 약속"으로 뜬다. 지키지 못한 약속에는 아무 표시도 하지 않는다.
-const PROMISE = { stepMin: 30, eveningH: 21, firstMin: 5 * 60, lastMin: 23 * 60 + 30 };
-const CARE_CHIPS = [['점심 뒤', '13:00', '14:00'], ['퇴근 길', '18:00', '19:00'], ['저녁', '19:30', '21:00'], ['자기 전', '22:00', '23:00']];
-const selfcare = () => (state.snap && state.snap.selfcare) || [];
-const kindOf = id => (/^research\d*$/.test(id) ? researchKind() : selfcare().find(c => c.id === id));
-
-// ============ 🏫 학교 날 — PRD: tasks/prd-school-day-rhythm.md US-101~103 ============
-// 날 종류는 PC wiki/coach/daytypes.md(요약 daytypes). 학교 가는 요일에는 [🚌 셔틀] [🚗 차]를 묻고 기본은 셔틀(호호 결정 2026-10-28).
-// 셔틀이면 그 요일의 연구 블록을 📄 약속으로 깔고 확정하지 않아도 알림을 건다. 차면 회복 날 — 연구를 안 해도 아무 표시도 없다.
-// 연구 블록은 promise-set에 넣지 않는다(셔틀/차만으로 정해진다). 시간을 바꾸려면 daytypes.md를 고친다.
-const daytypes = () => (state.snap && state.snap.daytypes) || null;
-const dayType = date => { const dt = daytypes(); return (dt && dt.days && dt.days[wdOf(date)]) || null; };   // 학교 가는 요일만
-const researchKind = () => ({ id: 'research', name: '공부하기', emoji: '📘', ...((daytypes() || {}).research || {}) });
-function moveOf(date) {
-  const ev = state.events.filter(e => e.type === 'day-move' && e.payload.date === date).sort((a, b) => b.ts - a.ts)[0];
-  return ev ? ev.payload.move : 'shuttle';
+// ============ 루틴 — PRD: tasks/prd-routine-manage.md (앱 v52, 2026-12-06) ============
+// 루틴(운동·공부·기록·나를 아끼는 시간)은 PC wiki/coach/selfcare.md(요약 selfcare) + 아직 PC에 반영되지 않은 폰의 routine-set.
+// 그날의 약속은 요일과 요일별 시각으로 저절로 정해진다 — 전날 밤 [이대로 약속하기]·셔틀/차·연구 블록은 없앴다.
+// 이번 주 화면에서 하루만 바꾼 것은 routine-day { date, kind, start, end, off } (그 날짜·그 루틴의 가장 최근 것).
+const PROMISE = { stepMin: 30, firstMin: 5 * 60, lastMin: 23 * 60 + 30 };
+const KIND_ALIAS = { out: 'gym', research: 'study' };   // 지난 기록 묶기: 밖에 나가기 → 운동, 연구 블록 → 공부
+const aliasKind = k => { const b = String(k || '').replace(/\d+$/, ''); return KIND_ALIAS[b] || k; };
+function routines() {   // 쉬는 중인 것도 들어 있다
+  const snap = state.snap, key = `${snap ? snap.generated_at : ''}|${state.events.length}|${state.events.length ? state.events[state.events.length - 1].id : ''}`;
+  if (routines.key === key && routines.val) return routines.val;
+  const list = ((snap && snap.selfcare) || []).map(c => ({ wins: {}, paused: false, ...c }));
+  for (const e of pendingEvents(['routine-set'])) {
+    const p = e.payload, i = list.findIndex(c => c.id === p.id);
+    if (p.removed) { if (i >= 0) list.splice(i, 1); continue; }
+    const old = i >= 0 ? list[i] : { id: p.id, version: 0, steps: [], act: '', first: null, small: null };
+    const line = (text, was) => (text ? { text, min: was && was.text === text ? was.min : null } : was || null);
+    const next = { ...old, name: p.name, emoji: p.emoji || old.emoji || '💚', days: p.days, start: p.start, end: p.end, wins: p.wins || {}, paused: !!p.paused,
+      first: line(p.first, old.first), small: line(p.small, old.small) };
+    if (i >= 0) list[i] = next; else list.push(next);
+  }
+  routines.key = key; routines.val = list;
+  return list;
 }
-const moveChosen = date => state.events.some(e => e.type === 'day-move' && e.payload.date === date);
-function researchPromises(date, move = moveOf(date)) {
-  const dt = dayType(date); if (!dt || move !== 'shuttle') return [];
-  const k = researchKind();
-  return (dt.blocks || []).map((b, i) => ({ id: `${date}-research${i ? i + 1 : ''}`, kind: 'research', date, start: b.start, end: b.end,
-    firstStep: (k.first && k.first.text) || '', small: (k.small && k.small.text) || '' }));
-}
-// 연구 블록이 두 개 이상인 날은 이름 뒤에 ①오전·②오후 (US-306). 같은 쪽에 둘 이상이면 번호만
-const CIRC = '①②③④⑤⑥';
-function blockTail(p) {
-  const m = p && /-research(\d*)$/.exec(p.id || ''); if (!m) return '';
-  const dt = dayType(p.date), bs = (dt && dt.blocks) || []; if (bs.length < 2) return '';
-  const i = m[1] ? +m[1] - 1 : 0, b = bs[i]; if (!b) return '';
-  const am = x => hmMin(x.start) < 12 * 60, same = bs.filter(x => am(x) === am(b)).length > 1;
-  return ` ${CIRC[i] || i + 1}${same ? '' : am(b) ? '오전' : '오후'}`;
-}
-const pName = p => (((p && kindOf(p.kind)) || {}).name || '약속') + blockTail(p);
-function dayBar(date) {
-  const dt = dayType(date); if (!dt) return '';
-  const mv = moveOf(date), cd = (daytypes() || {}).car || { name: '회복 날', emoji: '🌙', success: '다녀오기 + 쉼 하나' };
-  const info = mv === 'car' ? `${cd.emoji} ${cd.name} · ${cd.success}` : `${dt.emoji} ${dt.name}${dt.success ? ` · 성공: ${dt.success}` : ''}`;
-  // 연구 블록 시각은 아래 약속 줄에 이미 보여서 여기서는 뺀다 (US-306)
-  return `<div class="p-day"><div class="chips small-chips">${[['shuttle', '🚌 셔틀'], ['car', '🚗 차']].map(([m, l]) =>
-    `<button class="chip-btn ${mv === m ? 'on' : ''}" data-pmove="${m}" data-pd="${date}">${l}</button>`).join('')}</div>
-    <p class="small p-dayinfo">${esc(info)}</p></div>`;
-}
+const selfcare = () => routines().filter(c => !c.paused);
+const winOf = (c, wd) => (c.wins && c.wins[wd]) || { start: c.start, end: c.end };
+const kindOf = id => routines().find(c => c.id === aliasKind(id));
+const pName = p => ((p && kindOf(p.kind)) || {}).name || '약속';
 const wdOf = date => new Date(date + 'T12:00:00').getDay();
-const isEvening = () => { if (state.demoEve) return true; const h = new Date().getHours(); return h >= PROMISE.eveningH || h < C.DAY_CUTOFF_H; };
 const nowDayMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() + (d.getHours() < C.DAY_CUTOFF_H ? 1440 : 0); };   // 새벽은 어제의 연장
-// 그날 확정한 약속 = 그날을 가리키는 가장 최근 promise-set (PC 병합 전에도 폰 기록 그대로 — US-014 전까지 PC는 이 이벤트를 읽지 않는다)
-function promiseSet(date) {
-  const ev = state.events.filter(e => e.type === 'promise-set' && e.payload.date === date).sort((a, b) => b.ts - a.ts)[0];
-  return ev ? ev.payload : null;
+function dayOverrides(date) {   // { 루틴id: { start, end, off } }
+  const out = {};
+  for (const e of state.events.filter(e => e.type === 'routine-day' && e.payload.date === date).sort((a, b) => a.ts - b.ts)) out[e.payload.kind] = e.payload.clear ? null : e.payload;
+  return out;
 }
-// 카드에서 고치는 중인 값 — 확정한 날이면 그 약속에서, 아니면 요일 기본값에서 시작한다
-function promiseDraft(date) {
-  const drafts = state.pdrafts || (state.pdrafts = {});
-  if (drafts[date]) return drafts[date];
-  const set = promiseSet(date);
-  const rows = selfcare().filter(c => c.days.includes(wdOf(date))).map(c => {
-    const p = set && set.promises.find(x => x.kind === c.id);
-    return { kind: c.id, start: p ? p.start : c.start, end: p ? p.end : c.end, off: !!set && !p, open: false };
-  });
-  return (drafts[date] = { date, rows });
+// 그날의 약속 = 그 요일에 켜진 루틴(요일별 시각) + 하루만 바꾼 것. 뺀 것은 off:true로 남긴다(이번 주 화면의 [다시 넣기]).
+// 옛 id로 남은 그날 기록(…-research · …-out)이 있으면 그 id를 써서 도장이 그대로 보이게 한다
+function dayRoutines(date) {
+  const wd = wdOf(date), ov = dayOverrides(date), past = date <= today() ? promiseResults().filter(r => r.date === date) : [], used = new Set();
+  const list = [];
+  for (const c of selfcare().filter(c => (c.days || []).includes(wd))) {
+    const w = winOf(c, wd), o = ov[c.id] || null, start = (o && o.start) || w.start, end = (o && o.end) || w.end;
+    if (!start) continue;
+    const mine = past.find(r => r.id === `${date}-${c.id}`) || past.find(r => !used.has(r.id) && aliasKind(r.kind) === c.id);
+    if (mine) used.add(mine.id);
+    list.push({ id: mine ? mine.id : `${date}-${c.id}`, kind: c.id, date, start, end, firstStep: (c.first && c.first.text) || '', small: (c.small && c.small.text) || '',
+      off: !!(o && o.off) && !mine, dayOnly: !!(o && o.start && (o.start !== w.start || o.end !== w.end)) });
+  }
+  for (const r of past) if (!used.has(r.id) && !list.some(p => p.id === r.id)) list.push({ id: r.id, kind: r.kind, date, start: r.start || '', end: r.end || '', firstStep: '', small: '' });   // 지금은 없는 루틴의 지난 기록
+  return list.sort((a, b) => (a.start || '99').localeCompare(b.start || '99'));
 }
+const dayPromises = date => dayRoutines(date).filter(p => !p.off);
 function timeOptions(cur) {
   const list = []; for (let m = PROMISE.firstMin; m <= PROMISE.lastMin; m += PROMISE.stepMin) list.push(minHm(m));
-  if (cur && !list.includes(cur)) list.push(cur), list.sort();   // selfcare.md에 17:15처럼 적었어도 그대로 고를 수 있게
+  if (cur && !list.includes(cur)) list.push(cur), list.sort();   // 17:15처럼 적혀 있어도 그대로 고를 수 있게
   return list.map(t => `<option ${t === cur ? 'selected' : ''}>${t}</option>`).join('');
 }
 // 주제 이름이 없으면 약속 알림이 하나도 안 걸린다 → 확정한 카드에 늘 보이게 (2026-10-28 폰 저장소가 비어 알림이 안 왔다)
 const pushOffNote = () => (push.topic() ? '' : `<p class="small p-pushoff">폰 알림이 꺼져 있어요 · <button class="link small" data-act="open-settings">설정에서 ntfy 주제 넣기</button></p>`);
 // 길 위의 동그라미 (앱 v44 도장 길) — 마친 정거장은 스마일 도장
 const node = done => (done ? `<i class="node done">${SMILE}</i>` : '<i class="node"></i>');
-// 약속을 정하는 줄 하나 — 시간 알약·시간 칩·빼기 (처음 화면 루틴 칸의 펼침과 정리하기 카드가 같이 쓴다)
-const draftRow = (date, label) => ([r, i]) => {
-  const c = kindOf(r.kind) || { name: r.kind, emoji: '💚' };
-  const step = c.first ? `첫 동작: ${c.first.text}` : '';
-  return `<div class="p-row">
-      <div class="p-head"><b>${esc(c.name)}</b>
-        ${r.start ? `<button class="p-win ${r.open ? 'on' : ''}" data-pwin="${i}" data-pd="${date}" aria-label="${esc(c.name)} 시간 바꾸기">${r.start}~${r.end}</button>` : ''}</div>
-      ${r.start ? '' : `<p class="muted small p-ask">언제 할까요?</p><div class="chips small-chips">${CARE_CHIPS.map(([n, s, e], k) =>
-        `<button class="chip-btn" data-pcare="${i}" data-pd="${date}" data-k="${k}">${n} <span class="muted">${s}</span></button>`).join('')}</div>`}
-      ${r.open ? `<div class="p-edit"><select class="field" data-pstart="${i}" data-pd="${date}" aria-label="시작">${timeOptions(r.start)}</select><span>~</span>
-        <select class="field" data-pend="${i}" data-pd="${date}" aria-label="끝">${timeOptions(r.end)}</select></div>` : ''}
-      <div class="p-sub"><span class="muted small">${esc(step)}</span><button class="link small" data-poff="${i}" data-pd="${date}">${label}은 빼기</button></div></div>`;
-};
 // 루틴 칸 (앱 v44, tasks/coach-ui/decisions.md 4차) — 약속을 2×2 도장 칸으로. 동그라미 = 바로 완료, 이름 = 아래에 펼침.
 // 저장되는 기록(promise-result·promise-end)과 알림은 예전 그대로다. 정리하기 화면은 promiseCard를 그대로 쓴다
 function rtTile(p) {
@@ -583,79 +557,194 @@ function rtTile(p) {
 }
 const rtPanel = ps => { const p = ps.find(x => x.id === state.rtOpen && x.date <= today()); return p ? `<div class="rt-panel">${withHist(promiseRow(p, true), promiseHist(p))}</div>` : ''; };
 function routineBlock(date) {
-  const label = date === today() ? '오늘' : '내일', set = promiseSet(date), rs = researchPromises(date);
-  const head = (t, link = '') => `<div class="rt-head"><span class="sub">${esc(t)}</span>${link}</div>`;
-  if (set && state.pedit !== date) {
-    const ps = [...set.promises, ...rs].sort((a, b) => a.start.localeCompare(b.start));
-    const title = !ps.length ? `${label}은 약속 없이 가요` : label === '오늘' ? `오늘 약속 ${ps.filter(p => promiseStatus(p).s === 'done').length}/${ps.length} · 지키면 도장` : `내일 약속 ${ps.length}개 · 첫 ${ps[0].start}`;
-    return head(title, `<button class="link small" data-act="promise-edit" data-date="${date}">다시 정하기</button>`) + dayBar(date)
-      + (ps.length ? `<div class="pair">${ps.map(rtTile).join('')}</div>` : '') + rtPanel(ps) + (ps.length ? pushOffNote() : '');
-  }
-  const d = promiseDraft(date);
-  if (!d.rows.length) return dayType(date) ? head(`${label}의 약속`) + dayBar(date) + (rs.length ? `<div class="pair">${rs.map(rtTile).join('')}</div>` : '') + rtPanel(rs) + (rs.length ? pushOffNote() : '') : '';
-  const on = d.rows.map((r, i) => [r, i]).filter(([r]) => !r.off), off = d.rows.map((r, i) => [r, i]).filter(([r]) => r.off);
-  on.sort(([a], [b]) => (a.start || '99').localeCompare(b.start || '99'));   // 칸은 시각 순서, 아직 안 고른 것은 끝
-  const cur = on.find(([, i]) => state.rtDraft === `${date}:${i}`), need = on.some(([r]) => !r.start);
-  const tile = ([r, i]) => `<div class="st wait${r.start ? '' : ' pick'}${cur && cur[1] === i ? ' on' : ''}"><button class="st-name" data-act="rt-draft" data-i="${i}" data-pd="${date}" aria-expanded="${!!(cur && cur[1] === i)}"><b>${esc((kindOf(r.kind) || {}).name || r.kind)}</b><small>${r.start || '시간 고르기'}</small></button><i class="st-stamp" aria-hidden="true"></i></div>`;
-  return head(`${label}의 약속 · 지키면 도장`) + dayBar(date)
-    + `<div class="pair">${rs.map(rtTile).join('')}${on.map(tile).join('')}</div>` + (cur ? `<div class="rt-panel">${draftRow(date, label)(cur)}</div>` : rtPanel(rs))
-    + (on.length ? '' : `<p class="muted small">${label}은 약속 없이 가도 괜찮아요.</p>`)
-    + (off.length ? `<p class="muted small p-off">뺀 것: ${off.map(([r, i]) => `<button class="link small" data-pon="${i}" data-pd="${date}">${esc((kindOf(r.kind) || {}).name || r.kind)} 다시 넣기</button>`).join(' · ')}</p>` : '')
-    + `<div class="rt-confirm"><span class="muted small">${need ? '시간을 골라 주세요' : '알림은 아직 안 걸렸어요'}</span>${state.pedit === date ? `<button class="link small" data-act="promise-cancel" data-date="${date}">그대로 두기</button>` : ''}<button class="btn" data-act="promise-ok" data-date="${date}">이대로 약속하기</button></div>`;
+  const ps = dayPromises(date);
+  const title = ps.length ? `오늘의 약속 ${ps.filter(p => promiseStatus(p).s === 'done').length}/${ps.length} · 지키면 도장` : '오늘은 루틴이 없는 날이에요';
+  return `<div class="rt-head"><span class="sub">${esc(title)}</span></div>`
+    + (ps.length ? `<div class="pair">${ps.map(rtTile).join('')}</div>` : '') + rtPanel(ps) + (ps.length ? pushOffNote() : '')
+    + '<a class="rt-go" href="#routine"><b>루틴 관리</b><span>요일 · 시각 고치기 ›</span></a>';
 }
+// 🧺 정리하기의 약속 카드 — 오늘은 줄마다 ✓ 했어요, 내일은 한 줄 요약
 function promiseCard(date, grass = false) {
-  const label = date === today() ? '오늘' : '내일';
-  const set = promiseSet(date);
-  if (set && state.pedit !== date) {
-    const ps = [...set.promises, ...researchPromises(date)].sort((a, b) => a.start.localeCompare(b.start));
-    const emo = p => (kindOf(p.kind) || {}).emoji || '💚';
-    let line = ps.length ? `${label === '오늘' ? '' : '내일 '}약속 ${ps.length}개` : `${label}은 약속 없이 가요`;
-    if (ps.length && label === '내일') line += ` · 첫 ${ps[0].start}`;
-    else if (ps.length) line = `오늘 약속 ${ps.filter(p => promiseStatus(p).s === 'done').length}/${ps.length}`;
-    return `<section class="card promise folded"><div class="next-head"><span class="hd">${esc(line)}</span>
-      <button class="link small" data-act="promise-edit" data-date="${date}">다시 정하기</button></div>${dayBar(date)}${promiseRows(date, ps, grass)}${ps.length ? pushOffNote() : ''}</section>`;
-  }
-  const d = promiseDraft(date);
-  if (!d.rows.length) return dayType(date) ? `<section class="card promise"><h2>${label}의 약속</h2>${dayBar(date)}${promiseRows(date, researchPromises(date), grass)}${researchPromises(date).length ? pushOffNote() : ''}</section>` : '';
-  const on = d.rows.map((r, i) => [r, i]).filter(([r]) => !r.off), off = d.rows.map((r, i) => [r, i]).filter(([r]) => r.off);
-  const row = draftRow(date, label);
-  return `<section class="card promise"><h2>${label}의 약속</h2>${dayBar(date)}${promiseRows(date, researchPromises(date), grass)}
-    ${on.length ? on.map(row).join('') : `<p class="muted small">${label}은 약속 없이 가도 괜찮아요.</p>`}
-    ${off.length ? `<p class="muted small p-off">뺀 것: ${off.map(([r, i]) => `<button class="link small" data-pon="${i}" data-pd="${date}">${esc((kindOf(r.kind) || {}).name || r.kind)} 다시 넣기</button>`).join(' · ')}</p>` : ''}
-    <div class="row ${state.pedit === date ? 'two' : ''}">${state.pedit === date ? `<button class="btn" data-act="promise-cancel" data-date="${date}">그대로 두기</button>` : ''}
-      <button class="btn primary p-ok" data-act="promise-ok" data-date="${date}">이대로 약속하기</button></div></section>`;
+  const ps = dayPromises(date); if (!ps.length) return '';
+  const line = date === today() ? `오늘 약속 ${ps.filter(p => promiseStatus(p).s === 'done').length}/${ps.length}` : `내일 약속 ${ps.length}개 · 첫 ${ps[0].start}`;
+  return `<section class="card promise folded"><div class="next-head"><span class="hd">${esc(line)}</span></div>${promiseRows(date, ps, grass)}${pushOffNote()}</section>`;
 }
-// 처음 화면 맨 위 — 낮에는 오늘 카드, 21시 뒤에는 (오늘 약속 한 줄 +) 내일 카드
+// 처음 화면 루틴 정거장 — 하루 종일 오늘의 루틴 칸
 function drawPromises() {
   autoSavePrun();
   const box = $('#promise-box');
-  if (!selfcare().length && !daytypes()) { box.innerHTML = ''; box.hidden = true; $('#week-top').innerHTML = ''; $('#node-routine').innerHTML = node(false); return; }
+  if (!routines().length) { box.innerHTML = ''; box.hidden = true; $('#week-top').innerHTML = ''; $('#node-routine').innerHTML = node(false); return; }
   const t = today();
-  const tp = [...((promiseSet(t) || {}).promises || []), ...researchPromises(t)];
-  const body = prunBanner() + stepsLine() + (isEvening() ? (promiseSet(t) ? routineBlock(t) : '') + routineBlock(addDaysStr(t, 1)) : routineBlock(t));
+  const tp = dayPromises(t);
+  const body = prunBanner() + stepsLine() + routineBlock(t);
   box.hidden = !body;
   box.innerHTML = body;
   $('#node-routine').innerHTML = node(tp.length > 0 && tp.every(p => promiseStatus(p).s === 'done'));
-  $('#week-top').innerHTML = promiseGrass();
+  $('#week-top').innerHTML = `<a class="wk-link" href="#week" aria-label="이번 주 보기">${promiseGrass()}</a>`;
   if (view() === 'log') drawLogPromises();
 }
 // clock()이 15초마다 바뀌었는지 본다 — 시간이 지나 창이 열리거나 닫히면 줄이 바뀐다
 function promiseHomeKey() {
   const t = today();
-  return [...((promiseSet(t) || {}).promises || []), ...researchPromises(t)].map(p => `${p.id}:${promiseStatus(p).s}`).join();
+  return dayPromises(t).map(p => `${p.id}:${p.start}:${promiseStatus(p).s}`).join();
 }
-async function confirmPromises(date) {
-  const d = promiseDraft(date), rows = d.rows.filter(r => !r.off);
-  const miss = rows.find(r => !r.start);
-  if (miss) { toast(`${(kindOf(miss.kind) || {}).name || '약속'}은 언제 할지 골라 주세요`); return; }
-  const promises = rows.map(r => {
-    const c = kindOf(r.kind) || {};
-    return { id: `${date}-${r.kind}`, kind: r.kind, date, start: r.start, end: r.end, firstStep: (c.first && c.first.text) || '', small: (c.small && c.small.text) || '' };
-  });
-  await record('promise-set', { date, promises });
-  delete state.pdrafts[date]; state.pedit = null;
-  toast(!promises.length ? `💚 ${date === today() ? '오늘' : '내일'}은 약속 없이 가요` : push.topic() ? `💚 약속 ${promises.length}개를 잡았어요` : `💚 약속 ${promises.length}개를 잡았어요 · 폰 알림은 꺼져 있어요`);
+// ============ 루틴 관리 화면 (#routine) — PRD US-605·606 ============
+// 2×2 칸 → 누르면 아래에 설정 칸(이름·요일·요일별 시각·첫 동작·작게). 저장 = routine-set 이벤트(루틴 하나의 전체 값) → PC가 selfcare.md에 반영한다.
+const WD_ORDER = [1, 2, 3, 4, 5, 6, 0];
+function daysText(days) {
+  if (days.length === 7) return '매일';
+  if (days.length === 6) return `${WD[WD_ORDER.find(d => !days.includes(d))]} 빼고 매일`;
+  return WD_ORDER.filter(d => days.includes(d)).map(d => WD[d]).join(' ');
+}
+function timesText(c) {
+  const other = {};
+  for (const d of WD_ORDER.filter(d => c.days.includes(d))) { const w = winOf(c, d); if (w.start !== c.start) (other[w.start] = other[w.start] || []).push(WD[d]); }
+  const base = c.days.some(d => winOf(c, d).start === c.start) ? [c.start] : [];
+  return [...base, ...Object.entries(other).map(([t, ds]) => `${ds.join('')} ${t}`)].filter(Boolean).join(' · ');
+}
+const RM_NEW = { start: '09:00', end: '10:00' };
+function rmDraft(id) {
+  const c = routines().find(x => x.id === id);
+  if (!c) return { id: 'new', isNew: true, name: '', emoji: '💚', days: [], times: {}, first: '', small: '', paused: false };
+  const times = {}; for (const d of c.days) times[d] = { ...winOf(c, d) };
+  return { id: c.id, name: c.name, emoji: c.emoji, days: [...c.days], times, first: (c.first && c.first.text) || '', small: (c.small && c.small.text) || '', paused: !!c.paused };
+}
+// 기본 시각 = 가장 많은 요일이 쓰는 시각. 나머지 요일은 wins(요일별 시각)로 간다
+function rmBase(d) {
+  const n = {}; let best = null;
+  for (const wd of WD_ORDER.filter(x => d.days.includes(x))) { const k = `${d.times[wd].start}~${d.times[wd].end}`; n[k] = (n[k] || 0) + 1; if (!best || n[k] > n[best]) best = k; }
+  if (!best) return { ...RM_NEW };
+  const [start, end] = best.split('~'); return { start, end };
+}
+function rmRead() {   // 다시 그리기 전에 쓰던 글을 옮겨 둔다
+  const d = state.rm, el0 = $('.rm-panel'); if (!d || !el0 || el0.dataset.rid !== d.id) return;   // 다른 루틴의 칸에 쓰던 글을 옮기지 않는다
+  for (const [k, sel] of [['name', '#rm-name'], ['first', '#rm-first'], ['small', '#rm-small']]) { const el = $(sel); if (el) d[k] = el.value.trim(); }
+}
+function rmPanel(d) {
+  const base = rmBase(d), on = WD_ORDER.filter(x => d.days.includes(x));
+  const rows = on.map(wd => { const w = d.times[wd], bad = hmMin(w.end) <= hmMin(w.start);
+    return `<div class="rm-time${w.start !== base.start || w.end !== base.end ? ' diff' : ''}"><b>${WD[wd]}</b><select class="field" data-rmstart="${wd}" aria-label="${WD[wd]}요일 시작">${timeOptions(w.start)}</select><span>~</span><select class="field" data-rmend="${wd}" aria-label="${WD[wd]}요일 끝">${timeOptions(w.end)}</select></div>${bad ? '<p class="small rm-err">끝이 시작보다 늦어야 해요</p>' : ''}`; }).join('');
+  return `<div class="rt-panel rm-panel" data-rid="${esc(d.id)}">
+    <label class="rm-lab" for="rm-name">이름</label><input class="field line" id="rm-name" maxlength="20" value="${esc(d.name)}" placeholder="예) 스트레칭" autocomplete="off">
+    <p class="rm-lab">요일</p><div class="rm-wds">${WD_ORDER.map(wd => `<button class="chip-btn ${d.days.includes(wd) ? 'on' : ''}" data-rmwd="${wd}" aria-pressed="${d.days.includes(wd)}">${WD[wd]}</button>`).join('')}</div>
+    <p class="rm-lab">시각 <span>켜 둔 요일만</span></p>${rows || '<p class="muted small">요일을 하나 이상 켜 주세요</p>'}
+    <label class="rm-lab" for="rm-first">첫 동작</label><input class="field line" id="rm-first" maxlength="60" value="${esc(d.first)}" placeholder="예) 운동복부터 갈아입기" autocomplete="off">
+    <label class="rm-lab" for="rm-small">작게 <span>가라앉은 날엔 이것만</span></label><input class="field line" id="rm-small" maxlength="60" value="${esc(d.small)}" placeholder="예) 10분만 걷고 오기" autocomplete="off">
+    ${d.err ? `<p class="small rm-err">${esc(d.err)}</p>` : ''}
+    <button class="btn primary wide rm-save" data-act="rm-save">${d.paused ? '저장하고 다시 켜기' : '저장'}</button>
+    ${d.isNew ? '' : `<div class="rm-acts">${d.paused ? '<span></span>' : '<button class="link" data-act="rm-pause">쉬는 중으로</button>'}<button class="link" data-act="rm-remove">없애기</button></div>`}</div>`;
+}
+function drawRoutine() {
+  rmRead();   // 다른 일로 화면이 다시 그려져도 쓰던 글이 남게
+  const box = $('#routine-box'), list = routines();
+  if (state.rmOpenDemo) { state.rm = rmDraft(state.rmOpenDemo); state.rmOpenDemo = null; }
+  const d = state.rm;
+  const tile = c => `<button class="st rm-tile${d && d.id === c.id ? ' on' : ''}${c.paused ? ' paused' : ''}" data-act="rm-open" data-id="${esc(c.id)}" aria-expanded="${!!(d && d.id === c.id)}"><span class="st-name"><b>${esc(c.name)}</b><small>${c.paused ? '쉬는 중' : esc(daysText(c.days))}</small><small>${c.paused ? '눌러서 다시 켜기' : esc(timesText(c))}</small></span></button>`;
+  box.innerHTML = `<p class="sub">칸을 누르면 아래에 설정 · 정한 요일과 시각에 알림이 와요</p>
+    ${list.length ? `<div class="pair">${list.map(tile).join('')}</div>` : '<p class="muted small">아직 루틴이 없어요.</p>'}
+    ${d ? rmPanel(d) : ''}
+    ${d && d.isNew ? '' : '<button class="btn wide rm-new" data-act="rm-new">+ 루틴 만들기</button>'}${pushOffNote()}`;
+}
+async function rmSave(extra = {}) {
+  rmRead();
+  const d = state.rm, on = WD_ORDER.filter(x => d.days.includes(x));
+  const fail = msg => { d.err = msg; drawRoutine(); };
+  if (!extra.removed) {
+    if (!d.name) return fail('이름을 적어 주세요');
+    if (!on.length) return fail('요일을 하나 이상 켜 주세요');
+    if (on.some(wd => hmMin(d.times[wd].end) <= hmMin(d.times[wd].start))) return fail('끝이 시작보다 늦어야 해요');
+  }
+  const base = rmBase(d), wins = {};
+  for (const wd of on) if (d.times[wd].start !== base.start || d.times[wd].end !== base.end) wins[wd] = { ...d.times[wd] };
+  const id = d.isNew ? 'r' + Date.now().toString(36) : d.id, paused = extra.paused !== undefined ? extra.paused : false;
+  state.rm = null;
+  await record('routine-set', { id, name: d.name, emoji: d.emoji, days: [...d.days].sort(), start: base.start, end: base.end, wins, first: d.first, small: d.small, paused, removed: !!extra.removed });
+  state.events = await idb.events();   // record의 다시 그리기는 조금 뒤에 온다 — 바로 새 값으로 그린다
+  toast(extra.removed ? `${d.name} 루틴을 없앴어요. 지난 도장은 그대로예요` : paused ? `${d.name} · 쉬는 중이에요` : push.topic() ? `${d.name} 저장 · 알림을 다시 걸었어요` : `${d.name} 저장 · 폰 알림은 꺼져 있어요`);
   syncPromisePush();
+  if (view() === 'routine') drawRoutine();
+}
+async function routineClick(d) {   // 눌림 — 처리했으면 true
+  if (d.act === 'rm-open') { rmRead(); state.rm = state.rm && state.rm.id === d.id ? null : rmDraft(d.id); drawRoutine(); return true; }
+  if (d.act === 'rm-new') { state.rm = rmDraft('new'); drawRoutine(); $('#rm-name').focus(); return true; }
+  if (d.rmwd !== undefined) {
+    rmRead(); const r = state.rm, wd = +d.rmwd; r.err = '';
+    if (r.days.includes(wd)) { r.days = r.days.filter(x => x !== wd); delete r.times[wd]; } else { r.times[wd] = rmBase(r); r.days.push(wd); }
+    drawRoutine(); return true;
+  }
+  if (d.act === 'rm-save') { await rmSave(); return true; }
+  if (d.act === 'rm-pause') { await rmSave({ paused: true }); return true; }
+  if (d.act === 'rm-remove') { if (confirm(`${state.rm.name} 루틴을 없앨까요? 지난 도장과 기록은 남아요.`)) await rmSave({ removed: true }); return true; }
+  // 이번 주 화면
+  if (d.act === 'wk-open') {
+    const k = `${d.date}:${d.kind}`, p = dayRoutines(d.date).find(x => x.kind === d.kind);
+    state.wk = state.wk && state.wk.key === k ? null : p ? { key: k, date: d.date, kind: d.kind, start: p.start, end: p.end } : null;
+    drawWeek(); return true;
+  }
+  if (d.act === 'wk-save' || d.act === 'wk-off' || d.act === 'wk-clear') {
+    const w = state.wk; if (!w) return true;
+    if (d.act === 'wk-save' && hmMin(w.end) <= hmMin(w.start)) { toast('끝이 시작보다 늦어야 해요'); return true; }
+    state.wk = null;
+    await record('routine-day', d.act === 'wk-save' ? { date: w.date, kind: w.kind, start: w.start, end: w.end } : d.act === 'wk-off' ? { date: w.date, kind: w.kind, off: true } : { date: w.date, kind: w.kind, clear: true });
+    state.events = await idb.events();
+    toast(d.act === 'wk-save' ? `${WD[wdOf(w.date)]}요일만 ${w.start}~${w.end}로 바꿨어요` : d.act === 'wk-off' ? `${WD[wdOf(w.date)]}요일은 뺐어요` : '루틴대로 되돌렸어요');
+    syncPromisePush();
+    if (view() === 'week') drawWeek();
+    return true;
+  }
+  return false;
+}
+function routineChange(e) {   // 시각 고르기 — 시작을 바꾸면 길이를 지키고, 끝이 시작보다 이르면 한 칸 뒤로
+  const t = e.target.dataset;
+  const fix = (w, isStart, v) => {
+    const len = hmMin(w.end) - hmMin(w.start);
+    if (isStart) { w.start = v; w.end = minHm(Math.min(hmMin(v) + (len > 0 ? len : 60), 24 * 60 - 1)); } else w.end = v;
+  };
+  if (t.rmstart !== undefined || t.rmend !== undefined) {
+    rmRead(); const r = state.rm; if (!r) return; r.err = '';
+    fix(r.times[+(t.rmstart ?? t.rmend)], t.rmstart !== undefined, e.target.value); drawRoutine();
+  } else if (t.wkstart !== undefined || t.wkend !== undefined) {
+    if (!state.wk) return;
+    fix(state.wk, t.wkstart !== undefined, e.target.value); drawWeek();
+  }
+}
+
+// ============ 이번 주 화면 (#week) — PRD US-608·609 ============
+// 월~일 세로 일곱 줄: 그날의 루틴(도장 자리) + PC 📅 주간 플래너 일정(요약 weekBlocks, 보기만).
+// 오늘과 앞날의 루틴을 누르면 그날만 시각 바꾸기·빼기(routine-day). 매주 바꾸는 것은 루틴 관리에서.
+function drawWeek() {
+  const box = $('#week-box'), t = today(), mon = mondayOf(t), results = promiseResults();
+  const blocks = (state.snap && state.snap.weekBlocks) || [];
+  if (state.wkDemo) { const [date, kind] = state.wkDemo.split(':'), p = dayRoutines(date).find(x => x.kind === kind); state.wkDemo = null; if (p) state.wk = { key: `${date}:${kind}`, date, kind, start: p.start, end: p.end }; }
+  const w = state.wk, md = d => `${+d.slice(5, 7)}월 ${+d.slice(8)}일`;
+  const dayHtml = i => {
+    const date = addDaysStr(mon, i), wd = wdOf(date), ov = dayOverrides(date);
+    const rows = [...dayRoutines(date).map(p => ({ p, start: p.start })), ...blocks.filter(b => b.date === date).map(b => ({ b, start: b.start || '99' }))]
+      .sort((x, y) => (x.start || '99').localeCompare(y.start || '99'));
+    const line = ({ p, b }) => {
+      if (b) return `<div class="wk-it plan"><time>${esc(b.start || '')}</time><span><i>${esc(b.text)}</i></span></div>`;
+      const st = date <= t && !p.off ? promiseStatus(p).s : '', fixed = st === 'done' || st === 'skip', can = date >= t && !fixed && kindOf(p.kind) && !dayLocked(date);
+      const mark = p.off ? '<em>뺌</em>' : st === 'done' ? `<i class="wk-dot on">${SMILE}</i>` : st === 'skip' ? '<em>안 함</em>' : '<i class="wk-dot"></i>';
+      const inner = `<time>${esc(p.start)}</time><span>${esc(pName(p))}${p.dayOnly ? ' <small>이날만</small>' : ''}</span>${mark}`;
+      const cls = `wk-it${p.off ? ' off' : ''}${st === 'skip' ? ' skip' : ''}${w && w.key === `${date}:${p.kind}` ? ' sel' : ''}`;
+      return can ? `<button class="${cls}" data-act="wk-open" data-date="${date}" data-kind="${esc(p.kind)}" aria-expanded="${!!(w && w.key === `${date}:${p.kind}`)}">${inner}</button>` : `<div class="${cls}">${inner}</div>`;
+    };
+    let panel = '';
+    if (w && w.date === date) {
+      const o = ov[w.kind], k = kindOf(w.kind) || { name: '루틴' };
+      panel = `<div class="rt-panel wk-panel"><div class="p-head"><b>${esc(k.name)}</b><span class="muted small">${WD[wd]}요일 하루만</span></div>
+        ${o && o.off ? '' : `<div class="p-edit"><select class="field" data-wkstart="1" aria-label="시작">${timeOptions(w.start)}</select><span>~</span><select class="field" data-wkend="1" aria-label="끝">${timeOptions(w.end)}</select></div>`}
+        <div class="wk-acts">${o && o.off ? '<span></span><button class="btn" data-act="wk-clear">다시 넣기</button>' : `<button class="link" data-act="wk-off">이날은 빼기</button><button class="btn" data-act="wk-save">이날만 바꾸기</button>`}</div>
+        ${o && !o.off ? '<p class="wk-back"><button class="link small" data-act="wk-clear">루틴대로 되돌리기</button></p>' : ''}
+        <p class="muted small wk-note">매주 바꾸려면 <a href="#routine">루틴 관리</a>에서</p></div>`;
+    }
+    const stamped = results.some(r => r.date === date);
+    return `<section class="wk-day${date === t ? ' today' : ''}"><div class="wk-day-h"><b>${WD[wd]}</b><span>${+date.slice(8)}일${date === t ? ' · 오늘' : ''}</span>${stamped ? `<i class="wk-day-s">${SMILE}</i>` : ''}</div>
+      ${rows.length ? rows.map(line).join('') : '<p class="muted small wk-none">루틴 없는 날</p>'}${panel}</section>`;
+  };
+  box.innerHTML = `<div class="wk-top"><span class="date">${md(mon)} ~ ${md(addDaysStr(mon, 6))}</span><a class="btn wk-rm" href="#routine">루틴 관리</a></div>
+    <p class="wk-legend"><span><i class="wk-dot"></i> 루틴</span><span><b>일정</b> PC 주간 플래너</span></p>
+    ${[0, 1, 2, 3, 4, 5, 6].map(dayHtml).join('')}`;
 }
 
 // ============ 💚 약속 푸시 예약 — PRD US-005 ============
@@ -679,17 +768,10 @@ function promiseAlarms(p) {
   return list.filter((a, i) => (i === 0 || a.t > s) && !list.slice(i + 1).some(b => b.t - a.t < 10 * 60000)
     && a.t > Date.now() + PUSH_LEAD_MS && a.t < Date.now() + PUSH_MAX_MS);
 }
-// US-103: 다음 날이 학교 가는 요일이고 아직 셔틀/차를 안 골랐으면 그 전날 밤 23:00에 한 번 묻는다. 안 고르면 셔틀 그대로
 function quietAlarm(p, startedAt) {   // US-006: 시작한 뒤 남는 알림 한 건
   const k = kindOf(p.kind) || {}, t = Math.max(new Date(`${p.date}T${p.end}:00`).getTime(), startedAt + 90 * 60000);
   if (t <= Date.now() + PUSH_LEAD_MS || t >= Date.now() + PUSH_MAX_MS) return [];
   return [{ t, priority: 2, title: `${k.emoji || '💚'} ${pName(p)} 하는 중`, message: '끝났으면 [종료했어요]만 눌러 주세요' }];
-}
-const MOVE_ASK_HM = '23:00';
-function moveAlarms(date) {   // date = 학교 가는 날
-  const dt = dayType(date), t = new Date(`${addDaysStr(date, -1)}T${MOVE_ASK_HM}:00`).getTime();
-  if (t <= Date.now() + PUSH_LEAD_MS || t >= Date.now() + PUSH_MAX_MS) return [];
-  return [{ t, priority: 3, title: '🚌 내일은 셔틀 기본이에요', message: `차 탈 거면 눌러서 바꿔 주세요 · 내일 ${dt.emoji} ${dt.name}`, tags: ['bus'] }];
 }
 // 기록이 생기면 알림 예약을 다시 맞춘다 (앱 v35 조용한 날 알림에서 쓰던 목록 — 지금은 🌱 14시 알림을 지우는 데 쓴다)
 const CALM_TYPES = ['did', 'memo', 'quick', 'joy', 'body', 'rest-choose', 'rest-done', 'promise-start', 'promise-result', 'research-step'];
@@ -711,18 +793,19 @@ function syncPromisePush() {
   return (pushSyncing = (async () => {
     if (!push.topic() || !navigator.onLine || state.demo) return;
     const t = today(), events = await idb.events();
-    // want = { 예약id: { date, sig, alarms, click } } — 약속(오늘~사흘 뒤 promise-set) + 셔틀 날 연구 블록 + 전날 밤 셔틀/차 알림
-    const want = {}, last = (type, date) => events.filter(e => e.type === type && e.payload.date === date).sort((x, y) => y.ts - x.ts)[0];
+    // want = { 예약id: { date, sig, alarms, click } } — 오늘~사흘 뒤 루틴(요일별 시각 + 하루만 바꾼 것). 누르지 않아도 걸린다.
+    // want에 없는 옛 예약(전날 밤 셔틀/차 알림 move-…, 없앤 루틴)은 아래에서 지워진다
+    state.events = events;
+    const want = {};
     for (const date of [0, 1, 2, 3].map(n => addDaysStr(t, n))) {
-      const set = last('promise-set', date), mv = last('day-move', date);
-      for (const p of [...(set ? set.payload.promises : []), ...researchPromises(date, mv ? mv.payload.move : 'shuttle')]) {
+      for (const p of dayPromises(date)) {
+        if (promiseEvIn(events, 'promise-result', p.id) || promiseEvIn(events, 'promise-skip', p.id)) continue;   // 이미 남긴 약속
         const byId = type => promiseEvIn(events, type, p.id);
         const st = byId('promise-start');
         if (byId('promise-end')) continue;   // 끝낸 약속 — 남은 알림을 모두 지운다
         want[p.id] = st ? { date, sig: 'started', alarms: () => quietAlarm(p, st.payload.at), click: `#promise/${p.id}` }
           : { date, sig: `${p.date} ${p.start}-${p.end}`, alarms: () => promiseAlarms(p), click: `#promise/${p.id}` };
       }
-      if (dayType(date) && !mv && date > t) want[`move-${date}`] = { date, sig: 'move', alarms: () => moveAlarms(date), click: `#move/${date}` };
     }
     // 🌱 14시(그때까지 한 것이 없는 날만) · 🌙 21시(매일). 예약 범위에서 가장 늦은 한 건은 "앱을 한 번만 열어 주세요"로 보낸다.
     // 옛 nudge-·calm- 예약은 want에 없으므로 아래에서 지워진다
@@ -928,7 +1011,7 @@ async function fiveClick(d) {
 }
 
 // ============ 화면 그리기 ============
-const VIEWS = { '': '지금 무엇이 필요할까?', rest: '쉬기', start: '시작하기', paper: '오늘의 논문', log: '정리하기', run: '지금 5분', prun: '약속', coach: '코치', five: '5분' };
+const VIEWS = { '': '지금 무엇이 필요할까?', routine: '루틴 관리', week: '이번 주', rest: '쉬기', start: '시작하기', paper: '오늘의 논문', log: '정리하기', run: '지금 5분', prun: '약속', coach: '코치', five: '5분' };
 const view = () => { const v = location.hash.replace('#', ''); return v in VIEWS ? v : ''; };
 
 async function renderSync() {
@@ -968,15 +1051,13 @@ function drawLogDay() {
     ${dayLocked(date) ? `<p class="log-lock">🔒 잠긴 날이라 내용은 보이지 않아요. 여기서 남기면 PC의 늦은 기록(mobile-late.md)으로 모여요.</p>` : ''}</div>`;
 }
 function pastPromiseCard(date) {
-  const set = promiseSet(date), ps = [...((set && set.promises) || []), ...researchPromises(date)];
-  for (const r of promiseResults()) if (r.date === date && !ps.some(p => p.id === r.id)) ps.push({ id: r.id, kind: r.kind, date, start: r.start, end: r.end });
+  const ps = dayPromises(date);
   if (!ps.length) return '';
-  ps.sort((a, b) => a.start.localeCompare(b.start));
   return `<section class="card promise folded"><div class="next-head"><span class="hd">어제 약속 ${ps.filter(p => promiseStatus(p).s === 'done').length}/${ps.length}</span></div>${promiseRows(date, ps)}</section>`;
 }
 function drawLogPromises() {
   const date = logDate(), box = $('#log-promises');
-  if (dayLocked(date) || (!selfcare().length && !daytypes())) { box.innerHTML = ''; return; }
+  if (dayLocked(date) || !routines().length) { box.innerHTML = ''; return; }
   box.innerHTML = logOffset() < 0 ? pastPromiseCard(date) : promiseCard(date, true);
 }
 // 이 날 먹은 것·메모 = PC 반영분 + 아직 반영되지 않은 폰 기록 (US-211)
@@ -999,7 +1080,7 @@ function quickLines(text) {
 // ✅ 한 일 체크리스트 (앱 v20, 호호 "한 일 입력이 불편해") — 오늘 약속·자주 한 활동을 체크로 남긴다.
 // 체크 → 분 버튼 → did {act, min} · 체크 풀기 → did-undo {act} (PC가 같은 활동명의 마지막 줄을 지운다)
 const PROMISE_ACT = { log: '기록', gym: '운동', study: '공부', research: '논문' };
-const promiseActOf = r => PROMISE_ACT[r.kind] || (r.kind === 'care' ? '나를 아끼는 시간' : (kindOf(r.kind) || {}).name || '약속');   // server coach-promises.js와 같은 이름
+const promiseActOf = r => PROMISE_ACT[r.kind] || PROMISE_ACT[aliasKind(r.kind)] || (r.kind === 'care' ? '나를 아끼는 시간' : (kindOf(r.kind) || {}).name || '약속');   // server coach-promises.js와 같은 이름
 const DID_MINS = [15, 30, 60, 90, 120];
 function didNow(date) {   // 스냅샷의 한 일 + PC가 아직 반영하지 않은 내 기록
   const day = state.snap && state.snap.days && state.snap.days[date];
@@ -1017,7 +1098,7 @@ function drawDidList() {
   const el = $('#did-list');
   el.hidden = quickTab() !== '한'; if (el.hidden) return;
   const date = logDate(), done = didNow(date);
-  const fromPromises = [...((promiseSet(date) || {}).promises || []), ...researchPromises(date)].map(x => PROMISE_ACT[x.kind]).filter(Boolean);
+  const fromPromises = dayPromises(date).map(x => PROMISE_ACT[aliasKind(x.kind)]).filter(Boolean);
   // 끝낸 약속은 한 일에 체크된 채 보이기만 한다 — did를 만들지 않아 같은 시간이 두 번 집계되지 않는다 (US-208)
   const kept = promiseResults().filter(r => r.date === date), keptActs = kept.map(promiseActOf);
   const acts = [...new Set([...done.map(x => x.act), ...fromPromises, ...((state.snap && state.snap.acts) || [])])]
@@ -1158,7 +1239,7 @@ function draw() {
   $('#connect').hidden = state.connected;
   $('#keycard').hidden = !state.connected || (state.hasKey && !state.rekey);
   for (const k of Object.keys(VIEWS)) $('#v-' + (k || 'home')).hidden = k !== v;
-  ({ '': drawHome, rest: drawRest, start: drawStart, paper: drawReading, log: drawLog, run: drawRun, prun: drawPrun, coach: drawCoach, five: drawFive })[v]();
+  ({ '': drawHome, routine: drawRoutine, week: drawWeek, rest: drawRest, start: drawStart, paper: drawReading, log: drawLog, run: drawRun, prun: drawPrun, coach: drawCoach, five: drawFive })[v]();
 
   const s = state.snap;
   const err = state.snapErr && state.snapErr !== '없음' ? ` · 요약 받기 실패: ${state.snapErr}` : '';
@@ -1427,7 +1508,7 @@ async function markDone(tid) {
 // 📄 논문 먼저 (앱 v36) — 공부 약속을 적을 때 [📄 논문 먼저 읽었어요]를 누르면 한 일 앞에 이 꼬리표가 붙는다(PC 표·메모에도 그대로).
 // 이번 주 읽은 날 = 꼬리표가 붙은 공부 약속의 날 + 오늘의 논문 [읽었어요]를 누른 날. 처음 화면에는 숫자를 늘리지 않고 논문 화면 안에서만 센다
 const PAPER_TAG = '📄 논문 먼저';
-const isStudyKind = kind => kind === 'study' || /^research\d*$/.test(kind || '');
+const isStudyKind = kind => aliasKind(kind) === 'study';
 const withPaperTag = (note, on) => (on ? PAPER_TAG + (note ? ` · ${note}` : '') : note);
 function paperDays() {
   const t = today(), mon = mondayOf(t), set = new Set();
@@ -1520,8 +1601,7 @@ const getPrun = () => state.prun || ls.get('prun');
 const savePrun = r => { state.prun = r; ls.set('prun', r); };
 const hmOf = ms => { const d = new Date(ms); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
 function findPromise(id) {
-  const date = String(id).slice(0, 10), set = promiseSet(date);
-  return (set && set.promises.find(x => x.id === id)) || researchPromises(date).find(x => x.id === id) || null;
+  return dayPromises(String(id).slice(0, 10)).find(x => x.id === id) || null;
 }
 const lastEv = (events, type, id) => events.filter(e => e.type === type && e.payload.id === id).sort((a, b) => b.ts - a.ts)[0];
 // [다시] 이전의 시작·결과·종료는 없던 일로 친다
@@ -1790,7 +1870,7 @@ function withHist(html, hist) { const i = html.indexOf('</div>') + 6; return his
 function promiseRows(date, ps, grass = true) { return date <= today() && ps.length ? `<div class="p-rows">${ps.map(p => withHist(promiseRow(p), promiseHist(p))).join('')}</div>${grass && date === today() ? promiseGrass() : ''}` : ''; }
 // 지난번 10.29 · 40분 · 이번 주 2회 (US-209) — 기록이 없으면 줄을 뺀다
 function promiseHist(p) {
-  const mine = promiseResults().filter(r => r.kind === p.kind);
+  const mine = promiseResults().filter(r => aliasKind(r.kind) === aliasKind(p.kind));
   const last = mine.filter(r => r.date < p.date).pop();
   const mon = addDaysStr(p.date, -((wdOf(p.date) + 6) % 7));
   const week = mine.filter(r => r.date >= mon && r.date <= p.date).length;
@@ -1946,7 +2026,7 @@ function clock() {
   // 처음 화면: 예약해 둔 시각이 되면 이어서 할 일 카드를 새로 그린다 (15초마다 확인)
   if (view() === '' && now - (state.dueCheck || 0) > 15000) {
     state.dueCheck = now;
-    const key = dueTasks().map(t => t.id).join() + '|' + isEvening() + '|' + promiseHomeKey();   // 약속 한 줄("다음 🏋️ 17:00")·21시 전환도
+    const key = dueTasks().map(t => t.id).join() + '|' + promiseHomeKey();   // 약속 창이 열리고 닫히는 때
     if (state.dueKey !== undefined && key !== state.dueKey) drawHome();
     state.dueKey = key;
   }
@@ -2096,7 +2176,7 @@ const COACH_RULES = `당신은 호호의 폰 기록 앱 안에 있는 짧은 대
 const ENERGY_KO = { low: '낮음', mid: '보통', refresh: '기분 전환' };
 const STATUS_KO = { done: '지킴', skip: '안 했어요', doing: '하는 중', past: '시간 지남', open: '지금 시간', before: '아직' };
 const coachSystem = () => COACH_RULES + '\n\n[호호의 성향]\n' + ((state.snap && state.snap.profile) || '(없음)');
-const todayPromises = () => { const t = today(), set = promiseSet(t); return [...(set ? set.promises : []), ...researchPromises(t)].sort((a, b) => a.start.localeCompare(b.start)); };
+const todayPromises = () => dayPromises(today());
 const pFirst = p => p.firstStep || (((kindOf(p.kind) || {}).first) || {}).text || '';
 const pSmall = p => p.small || (((kindOf(p.kind) || {}).small) || {}).text || '';
 // 이번 주(ISO 주, PC server.js isoWeek와 같은 계산) — 주간 계획 파일 이름 'YYYY-Www'
@@ -2135,8 +2215,7 @@ const convLabel = c => `${c.feel || ''}${c.end ? ` → ${c.end}` : ''}`;
 // 메모·몸무게·먹은 것·잠긴 날 내용·지난 대화 전문은 넣지 않는다
 function coachContext() {
   const t = today(), refs = { g: {}, w: {}, p: {}, j: {}, a: {} }, L = [];
-  const dt = dayType(t), mv = moveOf(t), car = (daytypes() || {}).car || { name: '회복 날', emoji: '🌙' };
-  L.push(`[지금] ${t} ${WD[wdOf(t)]}요일 ${nowHM()} · ${!dt ? '학교 가지 않는 날' : mv === 'car' ? `${car.emoji} ${car.name}(차로 다녀오는 날, 연구 블록 없음)` : `${dt.emoji} ${dt.name}(셔틀)${dt.success ? ` · 성공 기준: ${dt.success}` : ''}`}`);
+  L.push(`[지금] ${t} ${WD[wdOf(t)]}요일 ${nowHM()}`);
   L.push('', '[이번 주 목표]');
   const wg = weekGoalsNow();
   wg.forEach((g, i) => { refs.w['w' + i] = g; L.push(`${'  '.repeat(g.depth || 0)}w${i} [${g.done ? 'x' : ' '}] ${g.text}`); });
@@ -2435,7 +2514,7 @@ $('#main').addEventListener('click', async e => {
   if (d.act === 'back-home') { ls.set('resting', null); location.hash = ''; return; }
   if (d.act === 'back-start') { ls.set('resting', null); return; }   // 링크는 그대로 #start로
   if (d.logday !== undefined) {
-    state.logOffset = +d.logday; state.body = null; state.didPick = null; state.pdone = null; state.pskip = null; state.pfix = null; state.pedit = null;
+    state.logOffset = +d.logday; state.body = null; state.didPick = null; state.pdone = null; state.pskip = null; state.pfix = null;
     drawLog(); return;
   }
   if (d.qtab) { ls.set('quickTab', d.qtab); state.body = null; drawLog(); if (d.qtab !== '몸') $('#quick').focus(); return; }
@@ -2444,15 +2523,6 @@ $('#main').addEventListener('click', async e => {
   if (d.act === 'task-done') { await markDone(d.tid); return; }   // record → render → 목록에서 빠진다
   if (d.act && d.act.startsWith('five-')) { await fiveClick(d); return; }
   // 💚 오늘의 약속 카드
-  if (d.pwin !== undefined || d.poff !== undefined || d.pon !== undefined || d.pcare !== undefined) {
-    const dr = (state.pdrafts || {})[d.pd]; if (!dr) return;
-    const r = dr.rows[+(d.pwin ?? d.poff ?? d.pon ?? d.pcare)];
-    if (d.pwin !== undefined) r.open = !r.open;
-    else if (d.poff !== undefined) { r.off = true; r.open = false; }
-    else if (d.pon !== undefined) r.off = false;
-    else { const [, s, e] = CARE_CHIPS[+d.k]; r.start = s; r.end = e; }
-    drawPromises(); return;
-  }
   if (d.act === 'promise-go') { openPromise(d.id); return; }
   if (d.act === 'pcount-go') { startPrun(); return; }
   if (d.act === 'pcount-delay') {
@@ -2516,20 +2586,11 @@ $('#main').addEventListener('click', async e => {
     await record('did', { act, min: d.didmin ? +d.didmin : null }, logDate());
     toast(`✓ ${act}${d.didmin ? ` ${d.didmin}분` : ''}`); return;
   }
-  if (d.pmove) {
-    if (moveOf(d.pd) === d.pmove && moveChosen(d.pd)) return;
-    await record('day-move', { date: d.pd, move: d.pmove });
-    toast(d.pmove === 'car' ? '🌙 회복 날로 바꿨어요. 연구 알림은 뺐어요' : '🚌 셔틀 날이에요. 연구 블록 알림을 걸었어요');
-    syncPromisePush(); return;
-  }
+  if (await routineClick(d)) return;
   if (d.act === 'rt-open') { state.rtOpen = state.rtOpen === d.id ? null : d.id; state.pdone = null; state.pskip = null; state.pfix = null; drawPromises(); return; }
   if (d.act === 'rt-done') { state.pskip = null; state.pfix = null; state.rtOpen = null; state.pdone = { id: d.id, size: 'full', note: '' }; await savePromiseDone(); return; }
-  if (d.act === 'rt-draft') { const k = `${d.pd}:${d.i}`; state.rtDraft = state.rtDraft === k ? null : k; drawPromises(); return; }
   if (d.act === 'joy-open') { state.joyOpen = !state.joyOpen; $('#joy-row').hidden = !state.joyOpen; if (state.joyOpen) $('#joy-home-in').focus(); return; }
-  if (d.act === 'promise-ok') { state.rtDraft = null; await confirmPromises(d.date); return; }
   if (d.act === 'open-settings') { $('#btn-settings').click(); return; }   // record → render → 접힌 한 줄
-  if (d.act === 'promise-edit') { state.pedit = d.date; delete (state.pdrafts || {})[d.date]; drawPromises(); return; }
-  if (d.act === 'promise-cancel') { state.pedit = null; delete (state.pdrafts || {})[d.date]; drawPromises(); return; }
   if (d.act === 'redo') { const t = tasksNow().find(x => x.id === d.tid); if (t) { openFlow(t); location.hash = '#start'; } return; }
   // 쉬기
   if (d.act === 'joy-shuffle') { state.rest.joys = null; drawRest(); return; }
@@ -2648,11 +2709,7 @@ $('#main').addEventListener('change', e => {
     if (e.target.value && !at) toast('종료를 누른 때보다 늦은 시각이에요');
     savePrun({ ...r, rCustom: at }); drawPrun(); return;
   }
-  const t = e.target.dataset, dr = (state.pdrafts || {})[t.pd]; if (!dr || (t.pstart === undefined && t.pend === undefined)) return;
-  const r = dr.rows[+(t.pstart ?? t.pend)], len = hmMin(r.end) - hmMin(r.start);
-  if (t.pstart !== undefined) { r.start = e.target.value; r.end = minHm(Math.min(hmMin(r.start) + (len > 0 ? len : 60), 24 * 60 - 1)); }
-  else { r.end = e.target.value; if (hmMin(r.end) <= hmMin(r.start)) r.end = minHm(hmMin(r.start) + PROMISE.stepMin); }
-  drawPromises();
+  routineChange(e);
 });
 $('#main').addEventListener('keydown', e => {
   if (e.key !== 'Enter' || e.isComposing) return;
@@ -2837,12 +2894,13 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { fl
         endAt: now + (state.demoSec ? state.demoSec * 1000 : a.min * 60000), ...(q.get('end') ? { ending: true, timeUp: true, endedAt: now } : {}) });
     }
     if (q.get('back')) ls.set('resting', { back: true, backAt: now });
-    // 약속 카드 확인용: &eve=1 (21시 뒤처럼 내일 카드) · &promised=today|tomorrow (확정한 한 줄) · &pwin=0 (첫 줄 시간 고르기 펼침)
-    state.demoEve = !!q.get('eve');
-    if (q.get('promised')) {
-      const date = q.get('promised') === 'tomorrow' ? addDaysStr(today(), 1) : today();
-      const promises = selfcare().filter(c => c.days.includes(wdOf(date)) && c.start).map(c => ({ id: `${date}-${c.id}`, kind: c.id, date, start: c.start, end: c.end, firstStep: '', small: '' }));
-      state.events = [{ id: 'demoP', ts: now, date: today(), type: 'promise-set', payload: { date, promises }, sent: true }];
+    // 루틴 확인용(앱 v52): &rm=study|new (루틴 관리에서 그 칸을 펼침) · &wk=날짜:루틴id (이번 주 화면에서 그날만 바꾸기 칸)
+    if (q.get('rm')) state.rmOpenDemo = q.get('rm');
+    if (q.get('wk')) state.wkDemo = q.get('wk');
+    {   // 이번 주 화면 보기용 일정·도장 (지어낸 것, 실제 기록 아님)
+      const m0 = mondayOf(today());
+      state.snap.weekBlocks = [[1, '15:00', '16:00', '면담 (예시)'], [3, '13:00', '14:00', '병원 (예시)'], [5, '12:00', '13:00', '점심 약속 (예시)']].map(([i, start, end, text]) => ({ date: addDaysStr(m0, i), start, end, text, tag: '' }));
+      state.snap.promises = [[0, 'study'], [0, 'gym'], [0, 'log'], [1, 'study'], [1, 'log'], [2, 'research']].map(([i, k]) => ({ id: `${addDaysStr(m0, i)}-${k}`, date: addDaysStr(m0, i), kind: k, start: '', end: '', min: null, size: 'full', note: '' })).filter(r => r.date < today());
     }
     // 앱 v36 확인용: demo-snapshot.json은 날짜가 고정이라 오늘 할 일·몸 추세를 지어낸다(실제 기록 아님) · &pdone=study → 공부 약속의 ✓ 했어요 폼
     {
@@ -2855,11 +2913,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { fl
         week: Array.from({ length: 7 }, (_, i) => ({ date: addDaysStr(mon, i), water: [7, 4, 7, 2, 0, 0, 0][i], steps: [6200, 0, 8100, 10400, 0, 0, 0][i], ex: i === 3 })) };
       if (q.get('pdone')) {
         const id = `${t0}-${q.get('pdone')}`;
-        state.events = [{ id: 'demoP', ts: now, date: t0, type: 'promise-set', payload: { date: t0, promises: [{ id, kind: q.get('pdone'), date: t0, start: '20:00', end: '22:00', firstStep: '', small: '' }] }, sent: true }];
-        state.pdone = { id, size: 'full', note: '데이터마이닝', paper: true };
+                state.pdone = { id, size: 'full', note: '데이터마이닝', paper: true };
       }
     }
-    if (q.get('pwin')) { const dr = promiseDraft(today()); if (dr.rows[+q.get('pwin')]) dr.rows[+q.get('pwin')].open = true; }
     if (q.get('run')) {
       const delays = +q.get('delays') || 0;
       state.run = q.get('phase') === 'run' ? { tid: q.get('run'), phase: 'run', endAt: now + runMs(), startedAt: now, praise: PRAISE.quick[0], delays, delaysTotal: delays }
