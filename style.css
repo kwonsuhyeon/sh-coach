@@ -609,3 +609,24 @@ button.wk-it { cursor: pointer; min-height: var(--tap); }
 .wk-acts { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
 .wk-acts .btn { min-height: var(--tap); padding: 6px 14px; }
 .wk-back { margin: 2px 0 0; text-align: right; } .wk-note { margin: 6px 0 0; } .wk-note a { color: inherit; }
+
+/* ===== v53: 이번 주 = 일정 · 할 일, 루틴은 한 줄로 접음 (시안 tasks/coach-ui/options6-plan.html) ===== */
+.wk-add { margin-left: auto; font: inherit; font-size: 13px; color: var(--ink); background: none; border: 1px dashed var(--trail); border-radius: 8px; min-height: 34px; padding: 2px 12px; cursor: pointer; }
+.wk-day-h .wk-day-s { margin-left: auto; } .wk-day-h .wk-day-s + .wk-add { margin-left: 8px; }
+.wk-rt { font: inherit; display: flex; align-items: center; gap: 6px; width: 100%; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--muted); font-size: 13px; text-align: left; cursor: pointer; }
+.wk-rt b { width: 46px; flex: none; font-weight: 500; font-size: 12px; }
+.wk-ds { display: flex; gap: 4px; } .wk-ds i { display: block; width: 13px; height: 13px; border-radius: 50%; border: 1.5px dashed var(--trail); }
+.wk-ds i.on { border: 0; background: var(--yel); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.wk-fold { margin-left: auto; font-size: 12px; }
+.wk-sub { border-left: 2px solid var(--line); margin: 0 0 6px 6px; padding-left: 8px; }
+.wk-it.done > span { color: var(--muted); text-decoration: line-through; }
+.wk-it.plan { grid-template-columns: 46px 1fr; } .wk-end { color: var(--muted); font-size: 11px; margin-left: 4px; }
+.wk-it.plan .wk-end { color: var(--muted); }
+.wk-it.todo { grid-template-columns: 46px 1fr; min-height: var(--tap); }
+.wk-it.todo input { width: 20px; height: 20px; accent-color: var(--ink); display: block; margin: 0; }
+.wk-it.todo.sub { padding-left: 16px; }
+.wk-todo-t { font: inherit; text-align: left; background: none; border: 0; padding: 8px 0; color: var(--ink); overflow-wrap: anywhere; cursor: pointer; }
+.wk-it.todo.done .wk-todo-t, .wk-it.todo.done > span { color: var(--muted); text-decoration: line-through; }
+.wp .field.line { margin: 0; padding: 6px 0 8px; font-size: 16px; }
+.wp .btn.primary { min-height: var(--tap); padding: 6px 16px; }
+.wk-it.plan { grid-template-columns: max-content 1fr; gap: 10px; }
