@@ -630,3 +630,4 @@ button.wk-it { cursor: pointer; min-height: var(--tap); }
 .wp .field.line { margin: 0; padding: 6px 0 8px; font-size: 16px; }
 .wp .btn.primary { min-height: var(--tap); padding: 6px 16px; }
 .wk-it.plan { grid-template-columns: max-content 1fr; gap: 10px; }
+.wk-top { margin-bottom: 12px; }
