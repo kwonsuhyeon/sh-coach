@@ -460,6 +460,9 @@ input[type=checkbox] { accent-color: var(--ink); }
 .today h2 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .today .goals li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .today .goals li.done span { text-decoration: none; }
+/* 오늘 일정 줄 (앱 v56) — 시각을 글 앞에 작게 */
+.goals li.plan time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 8px; }
+.wk-it.plan.done i { color: var(--muted); text-decoration: line-through; }
 .did { flex: none; font-family: var(--head); font-style: normal; font-size: 13px; line-height: 1.5; color: var(--red); border: 1.5px solid var(--red); border-radius: 5px; padding: 0 6px; transform: rotate(-7deg); }
 .did.pop { animation: did-pop .3s cubic-bezier(.2, 1.4, .4, 1); }
 @keyframes did-pop { from { transform: scale(2) rotate(-7deg); opacity: 0; } }

@@ -5,7 +5,7 @@
 'use strict';
 
 const C = window.COACH_CONFIG;
-const APP_VERSION = 'v55';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
+const APP_VERSION = 'v56';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const p2 = n => String(n).padStart(2, '0');
@@ -724,19 +724,24 @@ function plansFor(date) {
   }
   return list.sort((a, b) => a.start.localeCompare(b.start));
 }
+// 일정 완료 체크 (앱 v56) — plan-done {date, start, text, done}. PC는 적지 않고(주 노트의 일정 줄에는 체크 칸이 없다) 폰의 기록으로만 안다
+const planKey = b => `${b.start}|${b.text}`;
+function planDone(date) {
+  const m = new Map();
+  for (const e of state.events.filter(e => e.type === 'plan-done' && e.payload.date === date).sort((a, b) => a.ts - b.ts)) m.set(planKey(e.payload), !!e.payload.done);
+  return new Set([...m].filter(([, v]) => v).map(([k]) => k));
+}
 const wpOptions = (cur, blank, extra = []) => `<option value="" ${cur ? '' : 'selected'}>${blank}</option>` + timeOptions(cur || undefined)
   + extra.filter(t => t !== cur).map(t => `<option>${t}</option>`).join('');
 function wpRead() { const el = $('#wp-text'), f = state.wp; if (el && f) f.text = el.value; }
 function wpForm(f) {
-  if (f.mode === 'todo') return `<div class="rt-panel wk-panel wp"><label class="rm-lab" for="wp-text">할 일</label>
-    <input class="field line" id="wp-text" maxlength="100" value="${esc(f.text)}" autocomplete="off" enterkeyhint="done">
-    <div class="wk-acts"><button class="link" data-act="wp-del">지우기</button><button class="btn primary" data-act="wp-save">고치기</button></div></div>`;
-  return `<div class="rt-panel wk-panel wp"><label class="rm-lab" for="wp-text">내용</label>
-    <input class="field line" id="wp-text" maxlength="60" value="${esc(f.text)}" placeholder="예) 보고서 내기" autocomplete="off" enterkeyhint="done">
-    <p class="rm-lab">시각 <span>${f.mode === 'new' ? '없으면 할 일로' : ''}</span></p>
-    <div class="p-edit"><select class="field" data-wpstart="1" aria-label="시작">${f.mode === 'new' ? wpOptions(f.start, '시각 없이', ['23:59']) : timeOptions(f.start)}</select><span>~</span>
+  const todo = f.mode === 'todo', isNew = f.mode === 'new';
+  return `<div class="rt-panel wk-panel wp"><label class="rm-lab" for="wp-text">${todo ? '할 일' : '내용'}</label>
+    <input class="field line" id="wp-text" maxlength="${todo ? 100 : 60}" value="${esc(f.text)}" ${isNew ? 'placeholder="예) 보고서 내기"' : ''} autocomplete="off" enterkeyhint="done">
+    <p class="rm-lab">시각 <span>없으면 할 일로</span></p>
+    <div class="p-edit"><select class="field" data-wpstart="1" aria-label="시작">${wpOptions(f.start, '시각 없이', ['23:59'])}</select><span>~</span>
       <select class="field" data-wpend="1" aria-label="끝" ${f.start ? '' : 'disabled'}>${wpOptions(f.end, '끝 없음')}</select></div>
-    <div class="wk-acts">${f.mode === 'plan' ? '<button class="link" data-act="wp-del">지우기</button>' : '<button class="link" data-act="wp-close">닫기</button>'}<button class="btn primary" data-act="wp-save">${f.mode === 'plan' ? '고치기' : f.start ? '일정 넣기' : '할 일 넣기'}</button></div></div>`;
+    <div class="wk-acts">${isNew ? '<button class="link" data-act="wp-close">닫기</button>' : '<button class="link" data-act="wp-del">지우기</button>'}<button class="btn primary" data-act="wp-save">${!isNew ? '고치기' : f.start ? '일정 넣기' : '할 일 넣기'}</button></div></div>`;
 }
 function drawWeek() {
   wpRead();
@@ -765,10 +770,10 @@ function drawWeek() {
         <p class="muted small wk-note">매주 바꾸려면 <a href="#routine">루틴 관리</a>에서</p></div>`;
     }
     const rtRow = rts.length ? `<button class="wk-rt" data-act="wk-fold" data-date="${date}" aria-expanded="${isOpen}"><b>루틴</b><span class="wk-ds">${on.map((p, k) => `<i class="${k < doneN ? 'on' : ''}"></i>`).join('')}</span><span>${doneN}/${on.length}</span><span class="wk-fold">${isOpen ? '접기 ⌃' : '펼치기 ⌄'}</span></button>${isOpen ? `<div class="wk-sub">${rts.map(rtLine).join('')}${panel}</div>` : ''}` : '';
-    const plans = plansFor(date), goals = state.snap && state.snap.days && state.snap.days[date] || date >= t ? goalsFor(date).map((g, gi) => ({ ...g, gi })) : [];
+    const plans = plansFor(date), pdone = planDone(date), goals = state.snap && state.snap.days && state.snap.days[date] || date >= t ? goalsFor(date).map((g, gi) => ({ ...g, gi })) : [];
     const planRow = b => { const sel = f && f.mode === 'plan' && f.date === date && f.was.start === b.start && f.was.text === b.text;
       const inner = `<time>${esc(b.start)}${b.end ? `~${esc(b.end)}` : ''}</time><span><i>${esc(b.text)}</i></span>`;
-      return date >= t ? `<button class="wk-it plan${sel ? ' sel' : ''}" data-act="wp-plan" data-date="${date}" data-start="${esc(b.start)}" data-text="${esc(b.text)}">${inner}</button>` : `<div class="wk-it plan">${inner}</div>`; };
+      return date >= t ? `<button class="wk-it plan${sel ? ' sel' : ''}${pdone.has(planKey(b)) ? ' done' : ''}" data-act="wp-plan" data-date="${date}" data-start="${esc(b.start)}" data-text="${esc(b.text)}">${inner}</button>` : `<div class="wk-it plan${pdone.has(planKey(b)) ? ' done' : ''}">${inner}</div>`; };
     const goalRow = g => `<div class="wk-it todo${g.done ? ' done' : ''}${g.depth ? ' sub' : ''}"><time><input type="checkbox" data-wkgoal="${g.gi}" data-date="${date}" ${g.done ? 'checked' : ''} ${locked ? 'disabled' : ''} aria-label="${esc(g.text)}"></time>
       ${date >= t && !locked ? `<button class="wk-todo-t" data-act="wp-todo" data-date="${date}" data-text="${esc(g.text)}">${esc(g.text)}</button>` : `<span>${esc(g.text)}</span>`}</div>`;
     const stamped = results.some(r => r.date === date), canAdd = date >= t && !locked;
@@ -782,7 +787,7 @@ async function weekClick(d) {   // 이번 주 화면의 일정 · 할 일 눌림
   if (d.act === 'wk-fold') { const o = state.wkOpen || (state.wkOpen = new Set()); if (o.has(d.date)) { o.delete(d.date); if (state.wk && state.wk.date === d.date) state.wk = null; } else o.add(d.date); drawWeek(); return true; }
   if (d.act === 'wp-new') { state.wp = state.wp && state.wp.mode === 'new' && state.wp.date === d.date ? null : { date: d.date, mode: 'new', text: '', start: '', end: '' }; drawWeek(); if (state.wp) $('#wp-text').focus(); return true; }
   if (d.act === 'wp-plan') { const b = plansFor(d.date).find(x => x.start === d.start && x.text === d.text); state.wp = b ? { date: d.date, mode: 'plan', text: b.text, start: b.start, end: b.end, was: { start: b.start, text: b.text } } : null; drawWeek(); return true; }
-  if (d.act === 'wp-todo') { state.wp = state.wp && state.wp.mode === 'todo' && state.wp.was === d.text && state.wp.date === d.date ? null : { date: d.date, mode: 'todo', text: d.text, was: d.text }; drawWeek(); return true; }
+  if (d.act === 'wp-todo') { state.wp = state.wp && state.wp.mode === 'todo' && state.wp.was === d.text && state.wp.date === d.date ? null : { date: d.date, mode: 'todo', text: d.text, was: d.text, start: '', end: '' }; drawWeek(); return true; }
   if (d.act === 'wp-close') { state.wp = null; drawWeek(); return true; }
   if (d.act === 'wp-save' || d.act === 'wp-del') {
     wpRead(); const f = state.wp; if (!f) return true;
@@ -795,13 +800,27 @@ async function weekClick(d) {   // 이번 주 화면의 일정 · 할 일 눌림
     } else {
       if (!text) { toast('내용을 적어 주세요'); return true; }
       if (f.start && f.end && hmMin(f.end) <= hmMin(f.start)) { toast('끝이 시작보다 늦어야 해요'); return true; }
-      if (f.mode === 'todo' && text === f.was) { state.wp = null; drawWeek(); return true; }
-      if ((f.mode === 'todo' || (f.mode === 'new' && !f.start)) && goalsFor(f.date).some(g => g.text === text)) { toast('이미 있는 할 일이에요'); return true; }
-      if (f.start && plansFor(f.date).some(b => b.start === f.start && b.text === text && !(f.was && f.was.start === b.start && f.was.text === b.text))) { toast('같은 일정이 이미 있어요'); return true; }
+      const wasTodo = f.mode === 'todo', wasPlan = f.mode === 'plan';
+      if (wasTodo && !f.start && text === f.was) { state.wp = null; drawWeek(); return true; }
+      if (!f.start && goalsFor(f.date).some(g => g.text === text)) { toast('이미 있는 할 일이에요'); return true; }
+      if (f.start && plansFor(f.date).some(b => b.start === f.start && b.text === text && !(wasPlan && f.was.start === b.start && f.was.text === b.text))) { toast('같은 일정이 이미 있어요'); return true; }
       state.wp = null;
-      if (f.mode === 'todo') await record('goal-edit', { text: f.was, to: text }, f.date);
-      else if (f.mode === 'plan') await record('plan-set', { date: f.date, was: f.was, start: f.start, end: f.end || '', text });
-      else if (f.start) await record('plan-add', { date: f.date, start: f.start, end: f.end || '', text });
+      const plan = { date: f.date, start: f.start, end: f.end || '', text };
+      if (wasTodo && !f.start) await record('goal-edit', { text: f.was, to: text }, f.date);
+      else if (wasTodo) {   // 할 일에 시각을 넣음 → 일정으로 (체크해 둔 것은 일정에도 체크)
+        const g = goalsFor(f.date).find(x => x.text === f.was);
+        await record('goal-del', { text: f.was }, f.date); await record('plan-add', plan, f.date);
+        if (g && g.done) await record('plan-done', { date: f.date, start: f.start, text, done: true }, f.date);
+      } else if (wasPlan) {
+        const done = planDone(f.date).has(planKey(f.was));
+        if (f.start) {
+          await record('plan-set', { ...plan, was: f.was }, f.date);
+          if (done && planKey(plan) !== planKey(f.was)) await record('plan-done', { date: f.date, start: f.start, text, done: true }, f.date);
+        } else {   // 일정의 시각을 지움 → 할 일로
+          await record('plan-del', { date: f.date, start: f.was.start, text: f.was.text }, f.date); await record('quick', { text: `목표 ${text}` }, f.date);
+          if (done) await record('goal-set', { text, done: true }, f.date);
+        }
+      } else if (f.start) await record('plan-add', plan, f.date);
       else await record('quick', { text: `목표 ${text}` }, f.date);
       toast(f.mode !== 'new' ? '고쳤어요' : `${WD[wdOf(f.date)]}요일에 넣었어요`);
     }
@@ -1338,15 +1357,17 @@ function drawToday() {
   box.hidden = dayLocked(date); if (box.hidden) return;
   const goals = goalsFor(date).map((g, i) => ({ ...g, i })), groups = [];
   for (const g of goals) { if (!g.depth || !groups.length) groups.push({ top: g, kids: [] }); else groups[groups.length - 1].kids.push(g); }
-  const left = groups.filter(x => !x.top.done).length, focus = focusGoal();
+  const pdone = planDone(date), plans = plansFor(date).map((b, i) => ({ ...b, i, done: pdone.has(planKey(b)) }));   // 시각이 있는 오늘 일정 (앱 v56)
+  const left = groups.filter(x => !x.top.done).length + plans.filter(b => !b.done).length, focus = focusGoal();
   groups.sort((a, b) => (b.top.text === focus) - (a.top.text === focus));   // 코치와 고른 "이것 하나만"은 맨 위로 (앱 v40)
-  $('#today-count').textContent = groups.length ? (left ? `${left}개 남음` : '다 했어요') : '';
-  $('#node-today').innerHTML = node(groups.length > 0 && !left);
+  $('#today-count').textContent = groups.length + plans.length ? (left ? `${left}개 남음` : '다 했어요') : '';
+  $('#node-today').innerHTML = node(groups.length + plans.length > 0 && !left);
   const li = (g, move) => `<li class="${g.done ? 'done' : ''} ${g.depth ? 'sub' : ''} ${focus === g.text && !g.done ? 'focus' : ''}"><input type="checkbox" data-ti="${g.i}" ${g.done ? 'checked' : ''} aria-label="${esc(g.text)}"><span>${esc(g.text)}</span>${
     g.done ? `<em class="did${state.todayPop === g.text ? ' pop' : ''}">완료</em>` : ''}${move ? `<button class="link small t-move" data-tmove="${g.i}">내일로</button>` : ''}</li>`;
-  // 끝낸 일은 아래로 — 남은 일이 먼저 보이게
-  $('#today-list').innerHTML = [...groups.filter(x => !x.top.done), ...groups.filter(x => x.top.done)]
-    .map(x => li(x.top, !x.top.done) + x.kids.map(k => li(k, false)).join('')).join('') || '<li class="muted small">오늘 할 일을 한 줄씩 적어 두면 여기서 체크해요.</li>';
+  const planLi = b => `<li class="plan ${b.done ? 'done' : ''}"><input type="checkbox" data-tp="${b.i}" ${b.done ? 'checked' : ''} aria-label="${esc(b.text)}"><span><time>${esc(b.start)}${b.end ? `~${esc(b.end)}` : ''}</time>${esc(b.text)}</span>${b.done ? '<em class="did">완료</em>' : ''}</li>`;
+  const goalLi = x => li(x.top, !x.top.done) + x.kids.map(k => li(k, false)).join('');
+  // 끝낸 일은 아래로 — 남은 일이 먼저 보이게. 일정은 시각 순으로 할 일 앞에
+  $('#today-list').innerHTML = [...plans.filter(b => !b.done).map(planLi), ...groups.filter(x => !x.top.done).map(goalLi), ...plans.filter(b => b.done).map(planLi), ...groups.filter(x => x.top.done).map(goalLi)].join('') || '<li class="muted small">오늘 할 일을 한 줄씩 적어 두면 여기서 체크해요.</li>';
   state.todayPop = null;
 }
 // 💧 물 한 줄 — 누르면 한 잔. 몸무게는 처음 화면에 두지 않는다(호호 2026-11-20) → 🧺 몸 탭의 그래프
@@ -2836,6 +2857,11 @@ $('#did-list').onchange = async e => {
   await record('did-undo', { act }, logDate()); toast(`${act} 체크를 풀었어요`);
 };
 $('#today-list').onchange = async e => {
+  if (e.target.dataset.tp !== undefined) {   // 오늘 일정 체크 (앱 v56)
+    const b = plansFor(today())[+e.target.dataset.tp];
+    if (b) await record('plan-done', { date: today(), start: b.start, text: b.text, done: e.target.checked });
+    return;
+  }
   const i = +e.target.dataset.ti, g = goalsFor(today())[i], done = e.target.checked;
   if (g) { state.todayPop = done ? g.text : null; await record('goal-set', { text: g.text, index: i, done }); await coachGoalChecked(g.text, done); }
 };
