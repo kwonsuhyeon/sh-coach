@@ -5,7 +5,7 @@
 'use strict';
 
 const C = window.COACH_CONFIG;
-const APP_VERSION = 'v56';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
+const APP_VERSION = 'v57';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const p2 = n => String(n).padStart(2, '0');
@@ -1101,7 +1101,35 @@ async function fiveClick(d) {
 }
 
 // ============ 화면 그리기 ============
-const VIEWS = { '': '지금 무엇이 필요할까?', routine: '루틴 관리', week: '이번 주 일정', rest: '쉬기', start: '시작하기', paper: '오늘의 논문', log: '정리하기', run: '지금 5분', prun: '약속', coach: '코치', five: '5분' };
+// ============ 나의 그림 (앱 v57, 2026-12-21) ============
+// 요약 board(PC의 wiki/coach/vision-board.md)를 점선 길 위의 정거장으로 위에서부터 그대로 그린다.
+// 내용은 요약으로만 온다(암호화) — 이 파일에는 글을 두지 않는다. 정거장 형태: stamps · cards · table · todo · day.
+// 체크는 이 폰에만 둔다(ls 'board.checks', 글이 열쇠) — PC로 보내지 않는다.
+function boardStop(s) {
+  const done = s.mark === '도장', goal = s.mark === '도착', checks = ls.get('board.checks') || {};
+  const dot = done ? node(true) : `<i class="node${goal ? ' goal' : ''}"></i>`;
+  const tag = s.mark && !done ? `<span class="bd-mark${goal ? ' goal' : ''}">${esc(s.mark)}</span>` : '';
+  const body = {
+    stamps: () => `<div class="bd-stamps">${s.items.map(c => `<span>${esc(c[0])}</span>`).join('')}</div>`,
+    cards: () => `<ul class="bd-cards">${s.items.map(c => `<li><b>${esc(c[0])}</b>${c[1] ? `<small>${esc(c[1])}</small>` : ''}</li>`).join('')}</ul>`,
+    table: () => `<ul class="bd-rows">${s.items.map(c => `<li><b>${esc(c[0])}</b>${c.slice(1).map((x, i) => `<span><em>${esc((s.head || [])[i + 1] || '')}</em>${esc(x)}</span>`).join('')}</li>`).join('')}</ul>`,
+    todo: () => `<ul class="goals bd-todo">${s.items.map(c => `<li class="${checks[c[0]] ? 'done' : ''}"><input type="checkbox" id="bd-${esc(c[0])}" data-board="${esc(c[0])}"${checks[c[0]] ? ' checked' : ''}><label for="bd-${esc(c[0])}"><span>${esc(c[0])}</span></label></li>`).join('')}</ul>`,
+    day: () => `<ul class="bd-day">${s.items.map(c => { const t = c[1] || '', hi = t.startsWith('!'); return `<li class="${hi ? 'hi' : ''}"><b>${esc(c[0])}</b><span>${esc(hi ? t.slice(1) : t)}</span></li>`; }).join('')}</ul>`,
+  }[s.kind];
+  return `<section class="stop">${dot}<h2>${esc(s.name)}${tag}</h2>${s.sub ? `<p class="bd-sub">${esc(s.sub)}</p>` : ''}${body ? body() : ''}</section>`;
+}
+function drawBoard() {
+  const box = $('#board-box'), b = state.snap && state.snap.board;
+  if (!b || !(b.stops || []).length) { box.innerHTML = '<p class="muted">아직 그림이 오지 않았어요. PC가 요약을 새로 쓰면 여기에 보여요.</p>'; return; }
+  box.innerHTML = `<div class="bd-head"><h2>${esc(b.title)}</h2>${b.sub ? `<p>${esc(b.sub)}</p>` : ''}</div><div class="trail">${b.stops.map(boardStop).join('')}</div>`;
+}
+$('#board-box').addEventListener('change', e => {
+  const k = e.target.dataset && e.target.dataset.board; if (!k) return;
+  ls.set('board.checks', { ...(ls.get('board.checks') || {}), [k]: e.target.checked });
+  drawBoard();
+});
+
+const VIEWS = { '': '지금 무엇이 필요할까?', routine: '루틴 관리', week: '이번 주 일정', rest: '쉬기', start: '시작하기', paper: '오늘의 논문', log: '정리하기', run: '지금 5분', prun: '약속', coach: '코치', five: '5분', board: '나의 그림' };
 const view = () => { const v = location.hash.replace('#', ''); return v in VIEWS ? v : ''; };
 
 async function renderSync() {
@@ -1340,7 +1368,7 @@ function draw() {
   $('#connect').hidden = state.connected;
   $('#keycard').hidden = !state.connected || (state.hasKey && !state.rekey);
   for (const k of Object.keys(VIEWS)) $('#v-' + (k || 'home')).hidden = k !== v;
-  ({ '': drawHome, routine: drawRoutine, week: drawWeek, rest: drawRest, start: drawStart, paper: drawReading, log: drawLog, run: drawRun, prun: drawPrun, coach: drawCoach, five: drawFive })[v]();
+  ({ '': drawHome, routine: drawRoutine, week: drawWeek, rest: drawRest, start: drawStart, paper: drawReading, log: drawLog, run: drawRun, prun: drawPrun, coach: drawCoach, five: drawFive, board: drawBoard })[v]();
 
   const s = state.snap;
   const err = state.snapErr && state.snapErr !== '없음' ? ` · 요약 받기 실패: ${state.snapErr}` : '';

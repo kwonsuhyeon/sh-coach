@@ -634,3 +634,30 @@ button.wk-it { cursor: pointer; min-height: var(--tap); }
 .wp .btn.primary { min-height: var(--tap); padding: 6px 16px; }
 .wk-it.plan { grid-template-columns: max-content 1fr; gap: 10px; }
 .wk-top { margin-bottom: 12px; }
+
+/* ===== 나의 그림 (앱 v57) — 요약 board를 점선 길 위의 정거장으로 ===== */
+.bd-head { margin: 4px 0 20px; }
+.bd-head h2 { font-size: 26px; line-height: 1.25; margin: 0 0 8px; }
+.bd-head p { margin: 0; color: var(--muted); font-size: 14px; }
+#board-box .trail::before { bottom: 20px; }
+#board-box .stop h2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bd-mark { font-family: Pretendard, sans-serif; font-size: 11px; font-weight: 600; border: 1px solid var(--ink); border-radius: 999px; padding: 2px 8px; }
+.bd-mark.goal { border-color: var(--red); color: var(--red); }
+.node.goal { border: 4px double var(--red); }
+.bd-sub { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.bd-stamps { display: flex; flex-wrap: wrap; gap: 6px; }
+.bd-stamps span { background: var(--yel-soft); border: 1px solid var(--ink); border-radius: 999px; padding: 5px 11px; font-size: 13px; font-weight: 600; }
+.bd-cards, .bd-rows, .bd-day { list-style: none; margin: 0; padding: 0; }
+.bd-cards li, .bd-rows li { border: 1px solid var(--trail); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+.bd-cards b { display: block; font-size: 16px; }
+.bd-cards small { color: var(--muted); font-size: 13px; }
+.bd-rows li { display: grid; gap: 3px; }
+.bd-rows b { font-size: 16px; }
+.bd-rows span { font-size: 14px; }
+.bd-rows em { font-style: normal; color: var(--muted); font-size: 12px; margin-right: 8px; }
+.bd-todo label { flex: 1; min-width: 0; min-height: 28px; display: flex; align-items: center; overflow-wrap: anywhere; }
+.bd-day li { display: grid; grid-template-columns: 52px 1fr; gap: 8px; padding: 8px 0; border-top: 1px dashed var(--trail); font-size: 15px; }
+.bd-day li:first-child { border-top: 0; }
+.bd-day b { font-family: var(--head); font-weight: 400; color: var(--red); font-size: 14px; }
+.bd-day li.hi { background: var(--yel-soft); border-radius: 10px; border-top: 0; padding: 10px; font-weight: 700; }
+.bd-day li.hi + li { border-top: 0; }
