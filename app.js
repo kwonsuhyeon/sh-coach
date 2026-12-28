@@ -5,7 +5,7 @@
 'use strict';
 
 const C = window.COACH_CONFIG;
-const APP_VERSION = 'v57';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
+const APP_VERSION = 'v58';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const p2 = n => String(n).padStart(2, '0');
@@ -1327,30 +1327,21 @@ function drawBodyTrend() {
 function goalsFor(date) {
   const day = state.snap && state.snap.days && state.snap.days[date];
   const goals = (day ? day.goals : []).map(g => ({ ...g }));
-  for (const e of pendingEvents(['quick']).filter(e => e.date === date))
-    for (const l of quickLines(e.payload.text)) if (l.kind === '목표' && !goals.some(g => g.text === l.text)) goals.push({ text: l.text, done: false });
-  // 이번 주 화면에서 고친 글(앱 v53) — 고치기 전에 한 체크도 새 글에 붙게 옛 글 → 새 글을 기억한다
-  const ren = {};
-  for (const e of pendingEvents(['goal-edit']).filter(e => e.date === date)) {
-    const g = goals.find(x => x.text === e.payload.text);
-    if (g && !goals.some(x => x.text === e.payload.to)) { g.text = e.payload.to; ren[e.payload.text] = e.payload.to; }
-  }
-  for (const e of pendingEvents(['goal-set']).filter(e => e.date === date)) {
-    const g = goals.find(x => x.text === e.payload.text || x.text === ren[e.payload.text]);
-    if (g) g.done = !!e.payload.done;
-  }
-  // 이번 주 화면에서 지운 할 일(앱 v53) — 그 줄과 하위 줄을 뺀다
-  for (const e of pendingEvents(['goal-del']).filter(e => e.date === date)) {
-    const i = goals.findIndex(g => g.text === e.payload.text);
-    if (i >= 0) { let j = i + 1; while (j < goals.length && (goals[j].depth || 0) > (goals[i].depth || 0)) j++; goals.splice(i, j - i); }
-  }
-  // 내일로(앱 v36): 보낸 날에서는 그 줄과 하위 줄을 빼고, 받는 날에는 덧붙인다
-  for (const e of pendingEvents(['goal-move'])) {
-    const text = e.payload.text;
-    if (e.date === date) {
-      const i = goals.findIndex(g => g.text === text);
-      if (i >= 0) { let j = i + 1; while (j < goals.length && (goals[j].depth || 0) > (goals[i].depth || 0)) j++; goals.splice(i, j - i); }
-    } else if (e.payload.to === date && !goals.some(g => g.text === text)) goals.push({ text, done: false });
+  const cut = text => {   // 그 줄과 하위 줄을 뺀다
+    const i = goals.findIndex(g => g.text === text); if (i < 0) return;
+    let j = i + 1; while (j < goals.length && (goals[j].depth || 0) > (goals[i].depth || 0)) j++;
+    goals.splice(i, j - i);
+  };
+  const add = text => { if (!goals.some(g => g.text === text)) goals.push({ text, done: false }); };
+  // 남긴 순서대로 덧씌운다(앱 v58, PC 병합과 같은 순서) — 종류별로 모아 하면 "내일로" 보낸 일을 지우거나 고쳐도 되살아나고, 지웠다 다시 넣은 일은 안 보인다
+  for (const e of pendingEvents(['quick', 'goal-edit', 'goal-set', 'goal-del', 'goal-move'])) {
+    const p = e.payload;
+    if (e.type === 'goal-move' && p.to === date && e.date !== date) { add(p.text); continue; }   // 내일로(앱 v36): 받는 날
+    if (e.date !== date) continue;
+    if (e.type === 'quick') { for (const l of quickLines(p.text)) if (l.kind === '목표') add(l.text); }
+    else if (e.type === 'goal-edit') { const g = goals.find(x => x.text === p.text); if (g && !goals.some(x => x.text === p.to)) g.text = p.to; }
+    else if (e.type === 'goal-set') { const g = goals.find(x => x.text === p.text); if (g) g.done = !!p.done; }
+    else cut(p.text);   // goal-del · goal-move(보낸 날)
   }
   return goals;
 }
