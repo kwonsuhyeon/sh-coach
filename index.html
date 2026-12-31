@@ -78,7 +78,7 @@
           <a class="menu-btn" href="#rest"><b>쉬기</b><small>지금 상태에 맞는 쉼</small></a>
           <a class="menu-btn" href="#paper"><b>논문</b><small id="menu-paper-sub">오늘 읽을 논문</small></a>
           <a class="menu-btn" href="#log"><b>정리하기</b><small>기록 · 즐거움 · 목표</small></a>
-          <a class="menu-btn" href="#coach"><b>코치</b><small>막막할 때 한 마디</small></a>
+          <a class="menu-btn" href="#fit"><b>운동 코치</b><small>시험 중 · 갈 곳과 몸 상담</small></a>
           <a class="menu-btn" href="#routine"><b>루틴</b><small>요일 · 시각 고치기</small></a>
           <a class="menu-btn" href="#week"><b>일정</b><small>이번 주 일정 · 할 일</small></a>
           <a class="menu-btn wide" href="#board"><b>나의 그림</b><small>가고 싶은 곳 한눈에 보기</small></a>
@@ -94,6 +94,31 @@
 
   <!-- ===== 나의 그림 (앱 v57) — 요약 board(wiki/coach/vision-board.md)를 그대로 그린다. 내용은 이 저장소에 두지 않는다 ===== -->
   <div class="view" id="v-board" hidden><div id="board-box"></div></div>
+
+  <!-- ===== 💪 운동 코치 (앱 v59) — 장소·상담 지침·몸 기록은 요약 fit으로만 온다. 내용은 이 저장소에 두지 않는다 ===== -->
+  <div class="view" id="v-fit" hidden>
+    <section class="card" id="fit-move"></section>
+    <section class="card coach" id="fit-talk">
+      <h2>내 몸 상담</h2>
+      <div id="fit-log"></div>
+      <div id="fit-ui">
+        <div id="fit-start"></div>
+        <div class="inline coach-in"><input class="field" id="fit-in" placeholder="궁금한 것을 물어보세요" maxlength="500" enterkeyhint="send" autocomplete="off"><button class="btn primary" id="btn-fit-send">보내기</button></div>
+      </div>
+      <div class="coach-foot" id="fit-foot"></div>
+    </section>
+    <details class="card fit-scope">
+      <summary>어디까지 공개되나요?</summary>
+      <dl>
+        <dt class="open">누구나 볼 수 있음</dt><dd>앱의 화면 코드와 버튼 글 (GitHub)</dd>
+        <dt>나만 볼 수 있음</dt><dd>장소 이름, 몸 기록, 상담 지침, 상담 요약. 내 PC에 두고, 폰과는 암호로 잠가 주고받아요</dd>
+        <dt>이 폰에만 있음</dt><dd>오늘 상담 내용과 API 키</dd>
+        <dt class="send">Claude로 보냄</dt><dd>상담에서 보내기를 누를 때만. 아래 내용이 그대로 가요</dd>
+      </dl>
+      <details class="coach-ctx"><summary class="small">Claude로 보내는 내용 보기</summary><pre id="fit-ctx"></pre></details>
+    </details>
+    <p class="small fit-old"><a href="#coach">막막할 때 대화</a></p>
+  </div>
 
   <!-- ===== 💬 코치 대화 (앱 v39 PRD tasks/prd-coach-chat.md · 앱 v40 PRD tasks/prd-coach-nudge.md) ===== -->
   <div class="view" id="v-coach" hidden>

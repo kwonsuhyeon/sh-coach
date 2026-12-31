@@ -16,6 +16,11 @@ window.COACH_CONFIG = (() => {
     CHAT_EFFORT: 'low',                // 짧은 대화라 low로 충분 — 생각 토큰(출력 요금)도 줄인다
     CHAT_MAX_TURNS: 12,                // 대화 하나에 요청 12번까지
     CHAT_MAX_DAILY: 60,                // 하루(새벽 3시 기준) 요청 60번까지
+    // 🩺 몸 상담 (앱 v59) — 지침과 몸 기록은 요약으로만 온다. 여기에는 횟수·모델만 둔다
+    FIT_MODEL: 'claude-sonnet-5-5',
+    FIT_EFFORT: 'medium',              // 기록을 견주어 봐야 해서 짧은 대화보다 한 단계 높게
+    FIT_MAX_TOKENS: 8000,
+    FIT_MAX_TURNS: 20,                 // 상담 하나에 요청 20번까지 (하루 횟수는 CHAT_MAX_DAILY를 같이 쓴다)
     CHAT_KEEP_DAYS: 7,                 // 지난 대화를 이 폰에 두는 날 수 (PC·Dropbox로는 보내지 않는다)
     // 💬 코치가 먼저 묻기 (PRD tasks/prd-coach-nudge.md, 앱 v40)
     // (앱 v43부터 낮 알림은 예약하지 않는다 — 아래 🌱 5분 알림이 대신한다. 과업 확인 값은 코치 화면에서 계속 쓴다)

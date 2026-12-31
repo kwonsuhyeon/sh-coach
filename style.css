@@ -661,3 +661,14 @@ button.wk-it { cursor: pointer; min-height: var(--tap); }
 .bd-day b { font-family: var(--head); font-weight: 400; color: var(--red); font-size: 14px; }
 .bd-day li.hi { background: var(--yel-soft); border-radius: 10px; border-top: 0; padding: 10px; font-weight: 700; }
 .bd-day li.hi + li { border-top: 0; }
+
+/* ===== 운동 코치 (v59) ===== */
+.fit-place { font-size: 20px; line-height: 1.45; margin: 14px 0 10px; }
+.fit-scope > summary { cursor: pointer; font-weight: 600; }
+.fit-scope dl { margin: 12px 0 0; }
+.fit-scope dt { font-weight: 600; }
+.fit-scope dt.open { color: var(--orange); }
+.fit-scope dt.send { color: var(--blue); }
+.fit-scope dd { margin: 2px 0 12px; color: var(--muted); font-size: 14px; }
+.fit-old { text-align: center; margin: 16px 0; }
+.fit-old a { color: var(--muted); }

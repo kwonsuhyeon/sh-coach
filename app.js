@@ -5,7 +5,7 @@
 'use strict';
 
 const C = window.COACH_CONFIG;
-const APP_VERSION = 'v58';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
+const APP_VERSION = 'v59';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const p2 = n => String(n).padStart(2, '0');
@@ -179,10 +179,10 @@ const chat = {
   daily() { const d = ls.get('chat.day'); return d && d.date === today() ? d.n : 0; },
   newConversation() { chat.turns = 0; },
   // 남은 횟수 확인 → 없으면 'turns' | 'daily'
-  limitHit() { return chat.daily() >= C.CHAT_MAX_DAILY ? 'daily' : chat.turns >= C.CHAT_MAX_TURNS ? 'turns' : null; },
+  limitHit(max = C.CHAT_MAX_TURNS) { return chat.daily() >= C.CHAT_MAX_DAILY ? 'daily' : chat.turns >= max ? 'turns' : null; },
   // { system, messages, maxTokens, onText } → { text, stopReason }. 실패하면 Error(code) — code는 아래 errText의 키
-  async send({ system, messages, maxTokens = 4096, onText, cache = false }) {
-    const hit = chat.limitHit(); if (hit) throw new Error(hit);
+  async send({ system, messages, maxTokens = 4096, onText, cache = false, model = C.CHAT_MODEL, effort = C.CHAT_EFFORT, maxTurns }) {
+    const hit = chat.limitHit(maxTurns); if (hit) throw new Error(hit);
     if (!navigator.onLine) throw new Error('offline');
     const apiKey = await chat.apiKey(); if (!apiKey) throw new Error('nokey');
     chat.turns++; ls.set('chat.day', { date: today(), n: chat.daily() + 1 });   // 보내기 전에 센다 — 실패한 요청도 횟수에 든다
@@ -197,8 +197,8 @@ const chat = {
           'anthropic-dangerous-direct-browser-access': 'true',   // 브라우저에서 직접 부를 때 필요 (공식 SDK dangerouslyAllowBrowser와 같은 헤더)
           'anthropic-beta': 'server-side-fallback-2026-07-01',    // 안전 분류기가 거절하면 서버가 다른 모델로 다시 돌린다
         },
-        body: JSON.stringify({ model: C.CHAT_MODEL, max_tokens: maxTokens, stream: true, fallbacks: 'default',
-          output_config: { effort: C.CHAT_EFFORT }, ...(system ? { system } : {}), messages,
+        body: JSON.stringify({ model, max_tokens: maxTokens, stream: true, fallbacks: 'default',
+          output_config: { effort }, ...(system ? { system } : {}), messages,
           ...(cache ? { cache_control: { type: 'ephemeral' } } : {}) }),   // 대화가 이어질 때 앞부분(규칙·성향·오늘 상황)을 캐시로 읽어 싸게
       });
     } catch { throw new Error('network'); }
@@ -1129,7 +1129,7 @@ $('#board-box').addEventListener('change', e => {
   drawBoard();
 });
 
-const VIEWS = { '': '지금 무엇이 필요할까?', routine: '루틴 관리', week: '이번 주 일정', rest: '쉬기', start: '시작하기', paper: '오늘의 논문', log: '정리하기', run: '지금 5분', prun: '약속', coach: '코치', five: '5분', board: '나의 그림' };
+const VIEWS = { '': '지금 무엇이 필요할까?', routine: '루틴 관리', week: '이번 주 일정', rest: '쉬기', start: '시작하기', paper: '오늘의 논문', log: '정리하기', run: '지금 5분', prun: '약속', coach: '코치', fit: '운동 코치', five: '5분', board: '나의 그림' };
 const view = () => { const v = location.hash.replace('#', ''); return v in VIEWS ? v : ''; };
 
 async function renderSync() {
@@ -1359,7 +1359,7 @@ function draw() {
   $('#connect').hidden = state.connected;
   $('#keycard').hidden = !state.connected || (state.hasKey && !state.rekey);
   for (const k of Object.keys(VIEWS)) $('#v-' + (k || 'home')).hidden = k !== v;
-  ({ '': drawHome, routine: drawRoutine, week: drawWeek, rest: drawRest, start: drawStart, paper: drawReading, log: drawLog, run: drawRun, prun: drawPrun, coach: drawCoach, five: drawFive, board: drawBoard })[v]();
+  ({ '': drawHome, routine: drawRoutine, week: drawWeek, rest: drawRest, start: drawStart, paper: drawReading, log: drawLog, run: drawRun, prun: drawPrun, coach: drawCoach, fit: drawFit, five: drawFive, board: drawBoard })[v]();
 
   const s = state.snap;
   const err = state.snapErr && state.snapErr !== '없음' ? ` · 요약 받기 실패: ${state.snapErr}` : '';
@@ -2587,6 +2587,135 @@ async function coachSweep() {
 $('#btn-coach-send').onclick = () => coachSend($('#coach-in').value);
 $('#coach-in').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); coachSend($('#coach-in').value); } });
 
+// ============ 💪 운동 코치 (앱 v59, 2026-12-31) ============
+// 위 = 오늘 움직이기(버튼만, API 없음) · 아래 = 몸 상담(Claude). 장소·지침·몸 기록은 요약 fit(암호화)으로만 온다 — 이 파일에는 내용을 두지 않는다.
+// 다녀온 것 = did, 상담에서 말한 값 = body·quick (기존 이벤트), 상담 요약 = fit-note(PC가 fitness.md에 붙인다).
+// 오늘 상담 전문은 이 폰 localStorage 'fit.conv'에만 있고 날이 바뀌면 지운다.
+const FIT_ASKS = ['왜 체중이 안 빠질까요?', '왜 이렇게 피곤할까요?', '요즘 내 몸이 어떤가요?'];
+const FIT_MINS = [10, 20, 30, 60];
+const FIT_EX_RE = /필라테스|운동|헬스|산책|걷기|요가|스트레칭/;   // PC COACH_EX_RE와 같은 규칙
+const FIT_RE = /\[\[(체중|식사|물|걸음):([^\]]+)\]\]/g;
+const FIT_END = '[상담 마치기]';
+const fitData = () => (state.snap && state.snap.fit) || { groups: [], rules: '', record: '' };
+const fitStrip = s => String(s || '').replace(FIT_RE, '').replace(/\[\[[^\]]*$/, '').replace(/\*\*/g, '').trim();
+const fitGo = () => { const g = ls.get('fit.go'); return g && g.date === today() ? g : null; };
+const fitConv = () => { const c = ls.get('fit.conv'); if (c && c.date !== today()) { ls.set('fit.conv', null); return null; } return c || null; };
+function fitWeek() {   // 이번 주 움직인 날 수 — PC 요약 + 아직 반영되지 않은 내 기록
+  const days = new Set((((state.snap && state.snap.trend) || {}).week || []).filter(d => d.ex && d.date >= mondayOf(today())).map(d => d.date));
+  for (let d = mondayOf(today()); d <= today(); d = addDaysStr(d, 1)) if (didNow(d).some(x => FIT_EX_RE.test(x.act))) days.add(d);
+  return days.size;
+}
+function fitPick(group, not) {
+  const g = fitData().groups.find(x => x.name === group); if (!g) return null;
+  const rest = g.items.filter(x => x.place !== not);
+  return pick(rest.length ? rest : g.items);
+}
+function drawFitMove() {
+  const { groups } = fitData(), g = fitGo(), n = fitWeek();
+  const head = `<h2>오늘 움직이기</h2>${n ? `<p class="muted small">이번 주 ${n}번 움직였어요</p>` : ''}`;
+  if (!groups.length) { $('#fit-move').innerHTML = head + '<p class="muted">PC가 켜지면 갈 곳 목록이 와요.</p>'; return; }
+  const chips = `<div class="coach-feels">${groups.map(x => `<button class="chip-btn ${g && g.group === x.name && !g.done ? 'on' : ''}" data-fitgroup="${esc(x.name)}">${esc(x.name)}</button>`).join('')}</div>`;
+  let body = '<p>오늘 몸은 어때요?</p>' + chips;
+  if (g && g.done) body = `<p class="coach-done">✔ ${esc(g.item.place)} ${g.done}분, 다녀왔어요</p><button class="link small" data-act="fit-again">한 번 더</button>`;
+  else if (g && g.going) body = `<p class="fit-place">${esc(g.item.text)}</p><p>다녀왔으면 걸은 시간을 눌러 주세요</p>
+    <div class="coach-feels">${FIT_MINS.map(m => `<button class="chip-btn" data-fitmin="${m}">${m}분</button>`).join('')}</div><button class="link small" data-act="fit-again">다시 고르기</button>`;
+  else if (g) body += `<p class="fit-place">${esc(g.item.text)} <span class="muted small">${g.item.min}분쯤</span></p>
+    <div class="coach-acts two"><button class="btn primary" data-act="fit-go">갈래요</button><button class="btn" data-act="fit-other">다른 곳</button></div>`;
+  $('#fit-move').innerHTML = head + body;
+}
+function fitContext() {   // 상담을 시작할 때 한 번 만들어 고정한다
+  const t = today(), b = bodyNow(t), wait = pendingEvents(['fit-note']);
+  const L = [`[지금] ${t} ${WD[wdOf(t)]}요일 ${nowHM()}`];
+  if (b.weight || b.water || b.steps) L.push(`[오늘 폰에 적은 값] ${bodyText({ weight: b.weight, water: b.water, steps: b.steps })}`);
+  L.push('', '[몸 기록]', fitData().record || '(없음)');
+  for (const e of wait) L.push('', `### ${e.date} 폰 상담`, e.payload.text);
+  return L.join('\n');
+}
+function fitActs(m) {   // 답의 표시 → 저장 버튼. 형식에 맞는 값만
+  const out = [];
+  for (const [, kind, raw] of String(m.content || '').matchAll(FIT_RE)) {
+    const v = raw.replace(/\s+/g, ' ').trim();
+    if (kind === '체중' && BODY_OK.weight.test(v)) out.push({ label: `몸무게 ${v}kg 기록`, type: 'body', payload: { weight: v } });
+    else if (kind === '물' && /^\d{1,2}$/.test(v)) out.push({ label: `물 ${v}잔 기록`, type: 'body', payload: { water: v } });
+    else if (kind === '걸음' && BODY_OK.steps.test(v)) out.push({ label: `걸음 ${v} 기록`, type: 'body', payload: { steps: v } });
+    else if (kind === '식사') out.push({ label: `식사 기록: ${v.slice(0, 80)}`, type: 'quick', payload: { text: `밥 ${v.slice(0, 80)}` } });
+  }
+  return out;
+}
+async function drawFit() {
+  drawFitMove();
+  const hasKey = !!(await chat.apiKey()), { rules } = fitData(), c = fitConv(), live = state.fitLive, ready = hasKey && !!rules;
+  const msgs = (c && c.msgs) || [], out = [];
+  msgs.forEach((m, i) => {
+    out.push(`<div class="bubble ${m.role === 'user' ? 'me' : 'ai'}">${esc(m.role === 'user' ? m.show || m.content : fitStrip(m.content))}</div>`);
+    if (m.role !== 'assistant') return;
+    const acts = fitActs(m);
+    if (acts.length) out.push(`<div class="coach-acts">${acts.map((a, k) => `<button class="btn ${(m.saved || []).includes(k) ? 'done' : ''}" ${(m.saved || []).includes(k) ? 'disabled' : ''} data-fitsave="${i}" data-k="${k}">${(m.saved || []).includes(k) ? '✔ ' : ''}${esc(a.label)}</button>`).join('')}</div>`);
+  });
+  if (live) out.push(`<div class="bubble ai" id="fit-live">${esc(fitStrip(live.text) || '기록을 보고 있어요…')}</div>`);
+  if (c && c.done) out.push('<p class="coach-done">✔ 상담 요약을 저장했어요. 다음 상담에서 이어 가요</p>');
+  if (state.fitNote) out.push(`<p class="bubble note">${esc(state.fitNote)}</p>`);
+  if (!hasKey) out.push('<p>설정에서 API 키를 넣으면 상담할 수 있어요.</p><button class="btn" data-act="open-settings">설정 열기</button>');
+  else if (!rules) out.push('<p class="muted">PC가 켜지면 상담할 수 있어요.</p>');
+  $('#fit-log').innerHTML = out.join('');
+  $('#fit-ui').hidden = !ready || !!(c && c.done);
+  $('#fit-start').innerHTML = msgs.length || live ? '' : `<div class="coach-feels">${FIT_ASKS.map(x => `<button class="chip-btn" data-fitask="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
+  $('#btn-fit-send').disabled = !!live;
+  $('#fit-foot').innerHTML = !c || live ? '' : c.done ? '<span></span><button class="link small" data-act="fit-new">새 상담</button>'
+    : `<span class="muted small">${c.n || 0}/${C.FIT_MAX_TURNS}</span><button class="btn" data-act="fit-end">상담 마치기</button>`;
+  $('#fit-ctx').textContent = rules ? `[상담 지침]\n${rules}\n\n${c ? c.ctx : fitContext()}` : '아직 보낼 내용이 없어요.';
+}
+async function fitSend(text, show) {
+  text = String(text || '').trim(); if (!text || state.fitLive) return;
+  const { rules } = fitData(); if (!rules) return;
+  const c = fitConv() || { id: 'f' + Date.now(), date: today(), ctx: fitContext(), msgs: [], n: 0 };
+  if (c.done) return;
+  const first = !c.msgs.length, end = text === FIT_END;
+  c.msgs.push({ role: 'user', content: first ? `${c.ctx}\n\n[호호의 말]\n${text}` : text, show: show || text });
+  state.fitNote = ''; state.fitLive = { text: '' }; $('#fit-in').value = '';
+  ls.set('fit.conv', c); drawFit();
+  chat.turns = c.n || 0;
+  try {
+    const r = await chat.send({ system: rules, messages: c.msgs.map(m => ({ role: m.role, content: m.content })), cache: true,
+      model: C.FIT_MODEL, effort: C.FIT_EFFORT, maxTokens: C.FIT_MAX_TOKENS, maxTurns: C.FIT_MAX_TURNS + (end ? 1 : 0),   // 마치는 요약은 횟수를 다 써도 받는다
+      onText: t => { state.fitLive.text = t; const el = $('#fit-live'); if (el) el.textContent = fitStrip(t) || '…'; } });
+    const said = fitStrip(r.text); if (!said) throw new Error('stream');
+    c.msgs.push({ role: 'assistant', content: r.text.trim() });
+    if (end) { c.done = true; await record('fit-note', { text: said }, c.date); }
+  } catch (e) {
+    c.msgs.pop(); if (!show) $('#fit-in').value = text;
+    state.fitNote = chat.errText(e.message);
+  } finally {
+    c.n = chat.turns; state.fitLive = null;
+    ls.set('fit.conv', c.msgs.length ? c : null);
+    drawFit();
+  }
+}
+async function fitClick(d) {   // 처리했으면 true
+  if (d.fitgroup) { const item = fitPick(d.fitgroup); if (item) ls.set('fit.go', { date: today(), group: d.fitgroup, item }); drawFitMove(); return true; }
+  if (d.fitmin) {
+    const g = fitGo(); if (!g || g.done) return true;
+    ls.set('fit.go', { ...g, done: +d.fitmin });
+    await record('did', { act: `${g.item.place}까지 걷기`, min: +d.fitmin }); toast('💪 다녀왔어요'); drawFitMove(); return true;
+  }
+  if (d.fitask) { fitSend(d.fitask); return true; }
+  if (d.fitsave !== undefined) {
+    const c = fitConv(), m = c && c.msgs[+d.fitsave], k = +d.k, a = m && fitActs(m)[k]; if (!a || (m.saved || []).includes(k)) return true;
+    m.saved = [...(m.saved || []), k]; ls.set('fit.conv', c);
+    await record(a.type, a.payload, c.date); toast('기록했어요'); drawFit(); return true;
+  }
+  switch (d.act) {
+    case 'fit-go': { const g = fitGo(); if (g) ls.set('fit.go', { ...g, going: true }); drawFitMove(); return true; }
+    case 'fit-other': { const g = fitGo(); if (g) ls.set('fit.go', { ...g, item: fitPick(g.group, g.item.place) }); drawFitMove(); return true; }
+    case 'fit-again': ls.set('fit.go', null); drawFitMove(); return true;
+    case 'fit-end': fitSend(FIT_END, '상담 마치기'); return true;
+    case 'fit-new': ls.set('fit.conv', null); state.fitNote = ''; drawFit(); return true;
+  }
+  return false;
+}
+$('#btn-fit-send').onclick = () => fitSend($('#fit-in').value);
+$('#fit-in').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); fitSend($('#fit-in').value); } });
+
 // 💬 코치 화면의 버튼 — 다른 버튼보다 먼저 본다. 처리했으면 true
 async function coachClick(d) {
   if (d.feel) { coachSend(d.feel, d.feel); return true; }
@@ -2629,6 +2758,7 @@ async function coachClick(d) {
 $('#main').addEventListener('click', async e => {
   const b = e.target.closest('button, a'); if (!b) return;
   const d = b.dataset;
+  if (await fitClick(d)) return;   // 💪 운동 코치
   if (await coachClick(d)) return;   // 💬 코치 대화
   unlockAudio();   // 누른 순간에만 소리를 열 수 있다 — 나중에 타이머 끝 알람이 이걸 쓴다
   // 처음 (쉼 → 일 전환 카드에서도 같은 버튼)
@@ -3051,6 +3181,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { fl
     }
     // 앱 v39 확인용: &mockchat=1 → 같은 주소의 가짜 API(/mock/v1/messages, 개발 서버만) · &coachsay=하기 싫어요 → 코치 화면에서 그 말로 시작
     if (q.get('mockchat')) { C.CHAT_API = '/mock/v1/messages'; chat.apiKey = async () => 'sk-ant-mock'; ls.set('chat.convs', []); ls.set('chat.cur', null); ls.set('focus', null); }
+    // 앱 v59 확인용: &fit=1 → 지어낸 장소·지침·기록으로 운동 코치 화면
+    if (q.get('fit')) {
+      state.snap.fit = { groups: [{ name: '나갈 만해요', items: [{ place: '예시 공원', text: '예시 공원까지 가서 걷기', min: 30 }] }, { name: '귀찮아요', items: [{ place: '예시 카페', text: '예시 카페까지 걸어갔다 오기', min: 20 }, { place: '예시 빵집', text: '예시 빵집까지 걸어갔다 오기', min: 20 }] }],
+        rules: '(예시 지침)', record: '(예시 기록)' };
+      ls.set('fit.go', null); ls.set('fit.conv', null); location.hash = '#fit';
+    }
     if (q.get('coachsay')) { location.hash = '#coach'; setTimeout(() => coachSend(q.get('coachsay'), q.get('coachsay')), 300); }
     // 앱 v40 확인용: &wk=1 → 지어낸 이번 주 목표 · &nudge=1 → 낮 알림 첫 화면 · &coachplay=say:하기 싫어요;say:뭘 할지 흐릿해요;do:0;go:coach;line:그림 1까지;check:했어요
     //   (say 말하기 · do 행동 버튼 k번 · go 화면 · line 확인 한 줄 · check 확인 칩 · act 버튼 이름 · past 지난 대화)
