@@ -5,7 +5,7 @@
 'use strict';
 
 const C = window.COACH_CONFIG;
-const APP_VERSION = 'v59';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
+const APP_VERSION = 'v60';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const p2 = n => String(n).padStart(2, '0');
@@ -2663,7 +2663,6 @@ async function drawFit() {
   $('#btn-fit-send').disabled = !!live;
   $('#fit-foot').innerHTML = !c || live ? '' : c.done ? '<span></span><button class="link small" data-act="fit-new">새 상담</button>'
     : `<span class="muted small">${c.n || 0}/${C.FIT_MAX_TURNS}</span><button class="btn" data-act="fit-end">상담 마치기</button>`;
-  $('#fit-ctx').textContent = rules ? `[상담 지침]\n${rules}\n\n${c ? c.ctx : fitContext()}` : '아직 보낼 내용이 없어요.';
 }
 async function fitSend(text, show) {
   text = String(text || '').trim(); if (!text || state.fitLive) return;

@@ -107,16 +107,6 @@
       </div>
       <div class="coach-foot" id="fit-foot"></div>
     </section>
-    <details class="card fit-scope">
-      <summary>어디까지 공개되나요?</summary>
-      <dl>
-        <dt class="open">누구나 볼 수 있음</dt><dd>앱의 화면 코드와 버튼 글 (GitHub)</dd>
-        <dt>나만 볼 수 있음</dt><dd>장소 이름, 몸 기록, 상담 지침, 상담 요약. 내 PC에 두고, 폰과는 암호로 잠가 주고받아요</dd>
-        <dt>이 폰에만 있음</dt><dd>오늘 상담 내용과 API 키</dd>
-        <dt class="send">Claude로 보냄</dt><dd>상담에서 보내기를 누를 때만. 아래 내용이 그대로 가요</dd>
-      </dl>
-      <details class="coach-ctx"><summary class="small">Claude로 보내는 내용 보기</summary><pre id="fit-ctx"></pre></details>
-    </details>
     <p class="small fit-old"><a href="#coach">막막할 때 대화</a></p>
   </div>
 
@@ -273,6 +263,15 @@
   </div>
   <p class="small" id="chat-msg"></p>
   <p class="muted small">콘솔의 <b>sh-coach</b> 워크스페이스에서 만든 이 앱 전용 키를 넣어 주세요. 키는 암호 문구로 잠가 이 폰에만 두고, Dropbox·PC로 보내지 않아요. 대화 하나에 12번, 하루 60번까지 보내요. 지난 대화는 이 폰에만 7일 동안 있어요.</p>
+  <details class="fit-scope">
+    <summary>어디까지 공개되나요?</summary>
+    <dl>
+      <dt class="open">누구나 볼 수 있음</dt><dd>앱의 화면 코드와 버튼 글 (GitHub)</dd>
+      <dt>나만 볼 수 있음</dt><dd>장소 이름, 몸 기록, 상담 지침, 상담 요약</dd>
+      <dt>이 폰에만 있음</dt><dd>오늘 상담 내용과 API 키</dd>
+      <dt class="send">Claude로 보냄</dt><dd>상담에서 보내기를 누를 때만. 몸 기록 요약, 상담 지침, 내가 쓴 말</dd>
+    </dl>
+  </details>
   <div class="row">
     <button class="btn" id="btn-disconnect">연결 끊기</button>
     <button class="btn" id="btn-rekey">암호 문구 다시 입력</button>
