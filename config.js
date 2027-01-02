@@ -30,6 +30,7 @@ window.COACH_CONFIG = (() => {
     // 🌱 가라앉은 날에도 5분 (PRD tasks/prd-five-minute-action.md, 앱 v43)
     FIVE_HM: '14:00',                  // 이 시각까지 공부·약속·할 일 체크가 없으면 묻는다 (매일)
     FIVE_EVE_HM: '21:00',              // 저녁에 한 번 더
+    NIGHT_START_H: 20, NIGHT_END_H: 6, // 🌙 하루 마감(앱 v63)을 처음 화면 맨 위에 보이는 시간. 새벽 3~6시에는 어제를 마감한다
     FIVE_MIN: 5,                       // 한 번에 재는 분
     FIVE_WEEK_MAX: 3,                  // 이번 주 일은 이만큼까지 후보로
     FIVE_WEEK_LEN: 60,                 // 이번 주 일 한 줄 길이

@@ -5,7 +5,7 @@
 'use strict';
 
 const C = window.COACH_CONFIG;
-const APP_VERSION = 'v62';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
+const APP_VERSION = 'v63';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const p2 = n => String(n).padStart(2, '0');
@@ -902,7 +902,7 @@ function syncPromisePush() {
     const fiveList = [];
     for (const date of [0, 1, 2, 3].map(n => addDaysStr(t, n))) {
       if (fiveQuiet(events, date)) fiveList.push({ id: `five-${date}`, date, hm: C.FIVE_HM, click: '#five' });
-      fiveList.push({ id: `eve-${date}`, date, hm: C.FIVE_EVE_HM, click: '#eve' });
+      if (ls.get('night.done') !== date) fiveList.push({ id: `eve-${date}`, date, hm: C.FIVE_EVE_HM, click: '#eve' });
     }
     const fiveAt = x => new Date(`${x.date}T${x.hm}:00`).getTime();
     const fiveLive = fiveList.filter(x => fiveAt(x) > Date.now() + PUSH_LEAD_MS && fiveAt(x) < Date.now() + PUSH_MAX_MS);
@@ -970,7 +970,7 @@ function fiveQuiet(events, date) {
 }
 function fiveAlarms(x, t, last) {
   if (last) return [{ t, priority: 3, title: '🌱 앱을 한 번만 열어 주세요', message: '며칠 못 봤어요. 열기만 해도 돼요', tags: ['seedling'] }];
-  return [x.click === '#eve' ? { t, priority: 3, title: '🌙 오늘 한 줄 남길까요?', message: '눌러서 한 줄만 적어요', tags: ['crescent_moon'] }
+  return [x.click === '#eve' ? { t, priority: 3, title: '🌙 오늘을 마감할까요?', message: '한 화면에서 적은 것만 남겨요', tags: ['crescent_moon'] }
     : { t, priority: 3, title: '🌱 지금 5분만 해 볼까요?', message: '눌러서 하나만 골라요', tags: ['seedling'] }];
 }
 const isVisionDay = date => wdOf(date) === (C.VISION_WD || 0) && Math.floor(dayNum(mondayOf(date)) / 7) % (C.VISION_EVERY_WEEKS || 1) === 0;
@@ -1129,7 +1129,7 @@ $('#board-box').addEventListener('change', e => {
   drawBoard();
 });
 
-const VIEWS = { '': '지금 무엇이 필요할까?', routine: '루틴 관리', week: '이번 주 일정', rest: '쉬기', start: '시작하기', paper: '오늘의 논문', log: '정리하기', run: '지금 5분', prun: '약속', coach: '코치', fit: '운동 코치', five: '5분', board: '나의 그림' };
+const VIEWS = { '': '지금 무엇이 필요할까?', routine: '루틴 관리', week: '이번 주 일정', rest: '쉬기', start: '시작하기', paper: '오늘의 논문', log: '정리하기', run: '지금 5분', prun: '약속', coach: '코치', night: '하루 마감', fit: '운동 코치', five: '5분', board: '나의 그림' };
 const view = () => { const v = location.hash.replace('#', ''); return v in VIEWS ? v : ''; };
 
 async function renderSync() {
@@ -1270,14 +1270,20 @@ function drawBodyForm() {
       <b class="water">${+b.water || 0}잔</b><button class="chip-btn num" data-water="1" aria-label="물 한 잔 더">+</button></div>
     <div class="body-row"><span class="body-k">걸음</span><input class="field body-in" id="body-steps" inputmode="numeric" placeholder="8000" value="${esc(b.steps)}"></div>`;
 }
+// 처음 값(base)에서 바꾼 것만 고른다. 적혀 있던 칸을 비우면 clear. 형식이 틀리면 안내하고 null — 몸 탭과 하루 마감이 같이 쓴다
+function bodyDiff(b, base, cur) {
+  const diff = {};
+  for (const k of BODY_KEYS) if (b[k] !== '' && b[k] !== cur[k] && b[k] !== (base || {})[k]) diff[k] = b[k];   // 손대지 않은 칸은 그 사이 바뀐 값을 덮지 않는다
+  const clear = ['weight', 'steps', 'bed', 'wake'].filter(k => b[k] === '' && (base || {})[k] && cur[k]);
+  if (clear.length) diff.clear = clear;
+  for (const [k, re] of Object.entries(BODY_OK)) if (diff[k] && !re.test(diff[k])) { toast(k === 'weight' ? '몸무게는 68.5처럼 적어 주세요' : '걸음은 숫자로 적어 주세요'); return null; }
+  return diff;
+}
 async function saveBody() {
   readBodyInputs();
-  const date = logDate(), cur = bodyNow(date), b = state.body || cur, diff = {};
-  for (const k of BODY_KEYS) if (b[k] !== '' && b[k] !== cur[k]) diff[k] = b[k];
-  const clear = ['weight', 'steps', 'bed', 'wake'].filter(k => b[k] === '' && (state.bodyBase || {})[k] && cur[k]);   // 적혀 있던 칸을 비운 것만
-  if (clear.length) diff.clear = clear;
+  const date = logDate(), cur = bodyNow(date), b = state.body || cur, diff = bodyDiff(b, state.bodyBase, cur);
+  if (!diff) return;
   const next = addDaysStr(today(), 1), bedNext = lateNight() && b.bedNext && b.bedNext !== bodyNow(next).bed ? b.bedNext : '';
-  for (const [k, re] of Object.entries(BODY_OK)) if (diff[k] && !re.test(diff[k])) { toast(k === 'weight' ? '몸무게는 68.5처럼 적어 주세요' : '걸음은 숫자로 적어 주세요'); return; }
   if (!Object.keys(diff).length && !bedNext) { toast('바꾼 값이 없어요'); return; }
   state.body = null;
   if (bedNext) await record('body', { bed: bedNext }, next);
@@ -1319,7 +1325,7 @@ function drawBodyTrend() {
     }
   } else bits.push('이번 주 몸무게 기록이 아직 없어요');
   // 이번 주 행동 — 오늘 값은 PC가 아직 반영하지 않은 내 기록까지
-  const now = bodyNow(t), week = (tr.week || []).map(d => (d.date === t && !d.locked ? { ...d, water: +now.water || d.water || 0, steps: +now.steps || d.steps || 0, ex: d.ex || (tr.stepGoal > 0 && +now.steps >= tr.stepGoal) } : d));
+  const now = bodyNow(t), week = (tr.week || []).map(d => (d.date === t && !d.locked ? { ...d, water: +now.water || d.water || 0, steps: +now.steps || d.steps || 0, ex: d.ex || movedOn(t) || (tr.stepGoal > 0 && +now.steps >= tr.stepGoal) } : d));
   const row = (label, ok, tail) => {
     const n = week.filter(d => d.date <= t && !d.locked && ok(d)).length;
     return `<div class="bt-row"><span class="bt-k">${label}</span><span class="bt-dots">${week.map(d => `<i class="bt-dot ${d.date > t ? 'fut' : !d.locked && ok(d) ? 'on' : ''}" title="${d.date}"></i>`).join('')}</span><b class="bt-n">${tail(n)}</b></div>`;
@@ -1367,7 +1373,7 @@ function draw() {
   $('#connect').hidden = state.connected;
   $('#keycard').hidden = !state.connected || (state.hasKey && !state.rekey);
   for (const k of Object.keys(VIEWS)) $('#v-' + (k || 'home')).hidden = k !== v;
-  ({ '': drawHome, routine: drawRoutine, week: drawWeek, rest: drawRest, start: drawStart, paper: drawReading, log: drawLog, run: drawRun, prun: drawPrun, coach: drawCoach, fit: drawFit, five: drawFive, board: drawBoard })[v]();
+  ({ '': drawHome, routine: drawRoutine, week: drawWeek, rest: drawRest, start: drawStart, paper: drawReading, log: drawLog, run: drawRun, prun: drawPrun, coach: drawCoach, night: drawNight, fit: drawFit, five: drawFive, board: drawBoard })[v]();
 
   const s = state.snap;
   const err = state.snapErr && state.snapErr !== '없음' ? ` · 요약 받기 실패: ${state.snapErr}` : '';
@@ -1407,7 +1413,7 @@ function drawWater() {
     Array.from({ length: Math.max(goal, n) }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div><button class="btn" data-act="water-plus" aria-label="물 한 잔 더">+ 한 잔</button>`;
 }
 function drawHome() {
-  drawToday(); drawWater(); drawFiveHome();
+  drawNightHome(); drawToday(); drawWater(); drawFiveHome();
   drawPromises();
   // 돌아보기: "지금 시작"을 누른 지 30분이 지났는데 아직 돌아보지 않은 할 일 하나
   const rv = openTasks().find(t => t.status === '진행' && t.decidedTs && t.decidedTs < Date.now() - 30 * 60000 &&
@@ -1760,7 +1766,7 @@ function routeHash() {
     return true;
   }
   if (h.startsWith('move/')) { location.hash = ''; return true; }
-  if (h === 'eve') { state.fiveEve = true; location.hash = '#five'; return true; }   // 🌙 21시 알림 → 5분 화면 + 한 줄 일기
+  if (h === 'eve') { location.hash = '#night'; return true; }   // 🌙 21시 알림 → 하루 마감 (앱 v63)
   if (h === 'calm') { state.rest = { ...state.rest, diary: true }; location.hash = '#rest'; return true; }   // 🌿 조용한 날 알림 → 한 줄 일기가 펼쳐진 쉬기
   if (h === 'nudge') { state.coachNudge = true; state.nudgeDoing = false; ls.set('chat.cur', null); location.hash = '#coach'; return true; }   // 💬 낮 알림 → 코치의 고정 첫 화면 (앞 대화는 지난 대화에 남는다)
   if (h === 'check') { location.hash = '#coach'; return true; }   // 💬 확인 알림 → 하던 대화 (과업 확인 칩이 떠 있다)
@@ -2608,10 +2614,13 @@ const fitData = () => (state.snap && state.snap.fit) || { groups: [], rules: '',
 const fitStrip = s => String(s || '').replace(FIT_RE, '').replace(/\[\[[^\]]*$/, '').replace(/\*\*/g, '').trim();
 const fitGo = () => { const g = ls.get('fit.go'); return g && g.date === today() ? g : null; };
 const fitConv = () => { const c = ls.get('fit.conv'); if (c && c.date !== today() && (c.done || !(c.msgs || []).some(m => m.role === 'assistant'))) { ls.set('fit.conv', null); return null; } return c || null; };   // 마치지 않은 상담은 날이 바뀌어도 둔다 (앱 v62)
+// 운동을 기록한 날 — 한 일 + 지킨 운동 약속(PC가 아직 합치지 않은 것까지, 앱 v63). PC coachMoved와 같은 규칙
+const movedOn = date => didNow(date).some(x => FIT_EX_RE.test(x.act)) || state.events.some(e => e.type === 'promise-result' && e.payload.date === date
+  && (aliasKind(e.payload.kind) === 'gym' || FIT_EX_RE.test(`${e.payload.name || ''} ${e.payload.note || ''}`)) && promiseEvIn(state.events, 'promise-result', e.payload.id));
 function fitWeek() {   // 이번 주 움직인 날 수 — PC 요약 + 아직 반영되지 않은 내 기록
   const goal = ((state.snap && state.snap.trend) || {}).stepGoal || 0;
   const days = new Set((((state.snap && state.snap.trend) || {}).week || []).filter(d => d.ex && d.date >= mondayOf(today())).map(d => d.date));
-  for (let d = mondayOf(today()); d <= today(); d = addDaysStr(d, 1)) if (didNow(d).some(x => FIT_EX_RE.test(x.act)) || (goal > 0 && +bodyNow(d).steps >= goal)) days.add(d);
+  for (let d = mondayOf(today()); d <= today(); d = addDaysStr(d, 1)) if (movedOn(d) || (goal > 0 && +bodyNow(d).steps >= goal)) days.add(d);
   return days.size;
 }
 function fitPick(group, not) {
@@ -2643,7 +2652,7 @@ function fitExp() {
   const ex = FIT_EX_RE.test(act), on = new Set(ex ? f.moved || [] : f.checks || []);
   if (!ex) for (const e of pendingEvents(['fit-check'])) { if (e.payload.done) on.add(e.date); else on.delete(e.date); }
   const days = [];
-  for (let d = src.date; d <= t && d <= check; d = addDaysStr(d, 1)) if (on.has(d) || (ex && didNow(d).some(x => FIT_EX_RE.test(x.act)))) days.push(d);
+  for (let d = src.date; d <= t && d <= check; d = addDaysStr(d, 1)) if (on.has(d) || (ex && movedOn(d))) days.push(d);
   return { act, check, ex, days, today: days.includes(t) };
 }
 const FIT_WALK = '걷기';
@@ -2772,6 +2781,87 @@ async function fitClick(d) {   // 처리했으면 true
 $('#btn-fit-send').onclick = () => fitSend($('#fit-in').value);
 $('#fit-in').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); fitSend($('#fit-in').value); } });
 
+// ============ 🌙 하루 마감 (앱 v63, 2027-01-02) ============
+// 밤에 몰아 적는 기록을 한 화면에서 한 번에 남긴다. 적은 것만 기존 이벤트(joy · did · body · memo)로 보낸다. 새벽 3~6시에는 아직 어제를 마감한다.
+const NIGHT_TXT = ['joy', 'memo', 'weight', 'steps', 'bed', 'wake'];
+const nightDate = () => { const h = new Date().getHours(); return h >= C.DAY_CUTOFF_H && h < C.NIGHT_END_H ? addDaysStr(today(), -1) : today(); };
+function nightState() {
+  const date = nightDate();
+  if (!state.night || state.night.date !== date) { const base = bodyNow(date); state.night = { date, base, v: { ...base, joy: '', memo: '', min: '' } }; }
+  return state.night;
+}
+// 그날 남긴 즐거움 — PC가 합친 메모 줄 + 아직 합쳐지지 않은 내 기록
+function nightJoys(date) {
+  const d = state.snap && state.snap.days && state.snap.days[date];
+  return [...String((d && d.memo) || '').matchAll(/✨ 작은 즐거움: (.+)/g)].map(m => m[1].trim()).concat(pendingEvents(['joy']).filter(e => e.date === date).map(e => e.payload.text));
+}
+async function nightJoyAdd() {   // 하나 적을 때마다 바로 남긴다 — 앱을 닫아도 사라지지 않게
+  const el = $('#nt-joy'), text = el ? el.value.trim() : '', date = nightDate(); if (!text) return;
+  readNight(); nightState().v.joy = ''; el.value = '';
+  const ev = await record('joy', { text }, date);
+  if (!state.events.some(e => e.id === ev.id)) state.events = [...state.events, ev];   // 기록을 다시 읽기 전에도 목록에 바로 보이게
+  drawNight(true); const next = $('#nt-joy'); if (next) next.focus();
+}
+function readNight() { const n = state.night; if (n) for (const k of NIGHT_TXT) { const el = $('#nt-' + k); if (el) n.v[k] = el.value.trim(); } }
+function drawNightHome() {
+  const h = new Date().getHours(), d = nightDate(), box = $('#night-home');
+  box.hidden = !(h >= C.NIGHT_START_H || h < C.NIGHT_END_H) || ls.get('night.done') === d || dayLocked(d);
+  box.innerHTML = box.hidden ? '' : `${node()}<h2>하루 마감</h2><a class="btn wide" href="#night">한 번에 적고 끝내기</a>`;
+}
+function drawNight(force) {
+  const box = $('#night'), date = nightDate();
+  if (force !== true && box.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;   // 쓰는 중에는 다시 그리지 않는다
+  const day = `${+date.slice(5, 7)}월 ${+date.slice(8)}일 ${WD[wdOf(date)]}요일`;
+  if (dayLocked(date)) { box.innerHTML = `<p class="muted">${day}은 잠긴 날이에요.</p>`; return; }
+  if (ls.get('night.done') === date && !state.nightEdit) {
+    box.innerHTML = `<p class="coach-done">✔ ${day}을 마감했어요</p>${nightJoys(date).length ? `<p>작은 즐거움 ${nightJoys(date).length}개</p>` : ''}<p>${esc(bodyText(bodyNow(date)))}</p><button class="btn" data-act="night-edit">더 적기</button>`; return;
+  }
+  readNight();
+  const { v } = nightState(), joys = nightJoys(date), moved = movedOn(date), f = fiveOf(state.events, date), run = ls.get('five');
+  const scale = (k, label) => `<div class="body-row"><span class="body-k">${label}</span><div class="chips">${[1, 2, 3, 4, 5].map(n => `<button class="chip-btn num ${v[k] === String(n) ? 'on' : ''}" data-night="${k}" data-v="${n}" aria-label="${label} ${n}">${n}</button>`).join('')}</div></div>`;
+  const field = (k, label, attrs, unit) => `<div class="body-row"><label class="body-k" for="nt-${k}">${label}</label><input class="field body-in" id="nt-${k}" ${attrs} value="${esc(v[k])}">${unit ? `<span class="muted small">${unit}</span>` : ''}</div>`;
+  box.innerHTML = `<p class="muted small">${day} · 적은 것만 남아요</p>
+    ${date === today() && f.state === 'open' && !(run && run.fid === f.fid && run.endAt > Date.now()) ? `<div class="five-q">${esc(f.act)} ${C.FIVE_MIN}분, 했나요?</div><div class="row two">${fiveEndBtns()}</div>` : ''}
+    <h2>오늘의 작은 즐거움${joys.length ? ` <span class="muted small">${joys.length}개</span>` : ''}</h2>${joys.length ? `<ul class="night-joys">${joys.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    <div class="inline"><input class="field" id="nt-joy" maxlength="200" placeholder="${joys.length ? '하나 더 적기' : '예) 퇴근길 노을이 예뻤다'}" value="${esc(v.joy)}" enterkeyhint="done" autocomplete="off"><button class="btn" data-act="night-joy">추가</button></div>
+    <h2>움직였나요?</h2>${moved ? '<p class="coach-done">✔ 오늘 움직였어요</p>' : `<div class="coach-feels">${FIT_MINS.map(m => `<button class="chip-btn ${v.min === String(m) ? 'on' : ''}" data-night="min" data-v="${m}">${m}분</button>`).join('')}</div>`}
+    <h2>오늘 몸</h2>${scale('mood', '기분')}${scale('energy', '체력')}
+    <div class="body-row"><span class="body-k">물</span><button class="chip-btn num" data-night="water" data-v="-1" aria-label="물 한 잔 빼기">−</button><b class="water">${+v.water || 0}잔</b><button class="chip-btn num" data-night="water" data-v="1" aria-label="물 한 잔 더">+</button></div>
+    ${field('steps', '걸음', 'inputmode="numeric" placeholder="8000"')}${field('weight', '몸무게', 'inputmode="decimal" placeholder="68.5"', 'kg · 아침')}
+    <h2>어젯밤 잠</h2><div class="fit-sleep"><label>취침 <input class="field" type="time" id="nt-bed" value="${esc(v.bed)}"></label><label>기상 <input class="field" type="time" id="nt-wake" value="${esc(v.wake)}"></label></div>
+    <h2>한 줄 일기</h2><textarea id="nt-memo" rows="2" maxlength="500" placeholder="안 적어도 돼요">${esc(v.memo)}</textarea>
+    <button class="btn primary wide big mt" data-act="night-save">남기기</button>`;
+}
+async function nightClick(d) {   // 처리했으면 true
+  if (d.night) {
+    readNight(); const { v } = nightState();
+    if (d.night === 'water') v.water = String(Math.max(0, Math.min(99, (+v.water || 0) + +d.v)));
+    else v[d.night] = v[d.night] === d.v && d.night === 'min' ? '' : d.v;
+    drawNight(true); return true;
+  }
+  if (d.act === 'night-joy') { await nightJoyAdd(); return true; }
+  if (d.act === 'night-edit') { state.nightEdit = true; state.night = null; drawNight(true); return true; }
+  if (d.act !== 'night-save') return false;
+  if (state.nightSaving) return true;
+  const was = nightState(); readNight();
+  const { date, base, v } = was, diff = bodyDiff(v, base, bodyNow(date)); if (!diff) return true;
+  const todo = [];
+  if (v.joy) todo.push(['joy', { text: v.joy }]);
+  if (v.min && !movedOn(date)) todo.push(['did', { act: FIT_WALK, min: +v.min }]);
+  if (Object.keys(diff).length) todo.push(['body', diff]);
+  if (v.memo) todo.push(['memo', { text: v.memo.replace(/\s+/g, ' ') }]);
+  if (!todo.length) { toast('적은 것이 없어요'); return true; }
+  state.nightSaving = true;
+  try {
+    for (const k of NIGHT_TXT) { const el = $('#nt-' + k); if (el) el.value = ''; }   // 저장 중 다시 그려도 같은 글이 남지 않게
+    state.night = null; state.body = null; state.nightEdit = false; ls.set('night.done', date);
+    $('#night').innerHTML = '';
+    for (const [type, p] of todo) await record(type, p, date);
+    toast('🌙 남겼어요. 잘 자요');
+  } finally { state.nightSaving = false; drawNight(true); }
+  return true;
+}
+
 // 💬 코치 화면의 버튼 — 다른 버튼보다 먼저 본다. 처리했으면 true
 async function coachClick(d) {
   if (d.feel) { coachSend(d.feel, d.feel); return true; }
@@ -2814,6 +2904,7 @@ async function coachClick(d) {
 $('#main').addEventListener('click', async e => {
   const b = e.target.closest('button, a'); if (!b) return;
   const d = b.dataset;
+  if (await nightClick(d)) return;   // 🌙 하루 마감
   if (await fitClick(d)) return;   // 💪 운동 코치
   if (await coachClick(d)) return;   // 💬 코치 대화
   unlockAudio();   // 누른 순간에만 소리를 열 수 있다 — 나중에 타이머 끝 알람이 이걸 쓴다
@@ -3023,6 +3114,7 @@ $('#main').addEventListener('keydown', e => {
   if (e.key !== 'Enter' || e.isComposing) return;
   if (e.target.id === 'flow-title') { e.preventDefault(); document.querySelector('[data-act="flow-new"]').click(); }
   if (e.target.id === 'joy') { e.preventDefault(); $('#btn-joy').click(); }
+  if (e.target.id === 'nt-joy') { e.preventDefault(); nightJoyAdd(); }
   if (e.target.id === 'joy-home-in') { e.preventDefault(); $('#btn-joy-home').click(); }
   if (e.target.id === 'five-week-in') { e.preventDefault(); fiveClick({ act: 'five-week-add' }); }
   if (e.target.id === 'five-why') { e.preventDefault(); fiveClick({ act: 'five-why-save' }); }

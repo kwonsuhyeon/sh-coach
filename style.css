@@ -665,6 +665,10 @@ button.wk-it { cursor: pointer; min-height: var(--tap); }
 
 /* ===== 운동 코치 (v59) ===== */
 .fit-place { font-size: 20px; line-height: 1.45; margin: 14px 0 10px; }
+.night h2 { margin-top: 20px; }
+.night-joys { list-style: none; margin: 0 0 10px; padding: 0; }
+.night-joys li { padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.night-joys li::before { content: '♥'; color: var(--stamp, #d9412b); margin-right: 8px; }
 .fit-sleep { display: flex; gap: 12px; margin-bottom: 12px; }
 .fit-sleep label { flex: 1; min-width: 0; font-weight: 600; font-size: 15px; }
 .fit-sleep .field { width: 100%; margin: 6px 0 0; }
