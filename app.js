@@ -5,7 +5,7 @@
 'use strict';
 
 const C = window.COACH_CONFIG;
-const APP_VERSION = 'v60';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
+const APP_VERSION = 'v62';   // sw.js의 VERSION과 함께 올린다 — 설정 창에 보여서 폰이 새 버전인지 확인할 수 있다
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const p2 = n => String(n).padStart(2, '0');
@@ -1232,7 +1232,7 @@ function drawDidList() {
 }
 
 // 💪 몸 탭 — 입력할 값이 정해져 있어서 글 대신 버튼·숫자 칸으로 받고, 바뀐 값만 body 이벤트로 보낸다 (PC는 op set)
-const BODY_KEYS = ['energy', 'mood', 'weight', 'water', 'steps'];
+const BODY_KEYS = ['energy', 'mood', 'weight', 'water', 'steps', 'bed', 'wake'];   // bed = 전날 밤 취침, wake = 이 날 기상 (앱 v61)
 const BODY_OK = { weight: /^\d{2,3}(\.\d)?$/, steps: /^\d{1,6}$/ };   // server.js BODY_FIELDS와 같은 규칙
 function parseBodyText(text) {   // server.js parseBody와 같은 규칙 (quick의 "몸 …" 줄)
   const out = {};
@@ -1246,21 +1246,25 @@ function bodyNow(date) {
   const day = state.snap && state.snap.days && state.snap.days[date];
   const b = Object.fromEntries(BODY_KEYS.map(k => [k, String((day && day.body && day.body[k]) || '')]));
   for (const e of pendingEvents(['body', 'quick']).filter(e => e.date === date)) {
-    if (e.type === 'body') { for (const k of BODY_KEYS) if (e.payload[k] != null && e.payload[k] !== '') b[k] = String(e.payload[k]); }
+    if (e.type === 'body') { for (const k of e.payload.clear || []) b[k] = ''; for (const k of BODY_KEYS) if (e.payload[k] != null && e.payload[k] !== '') b[k] = String(e.payload[k]); }
     else for (const l of quickLines(e.payload.text)) if (l.kind === '몸') Object.assign(b, parseBodyText(l.text));
   }
   return b;
 }
-const bodyText = p => [p.energy && `체력 ${p.energy}`, p.mood && `기분 ${p.mood}`, p.weight && `몸무게 ${p.weight}kg`, p.water && `물 ${p.water}잔`, p.steps && `걸음 ${p.steps}`].filter(Boolean).join(' · ');
+const bodyText = p => [p.energy && `체력 ${p.energy}`, p.mood && `기분 ${p.mood}`, p.weight && `몸무게 ${p.weight}kg`, p.water && `물 ${p.water}잔`, p.steps && `걸음 ${p.steps}`, p.bed && `취침 ${p.bed}`, p.wake && `기상 ${p.wake}`, (p.clear || []).length && `지움 ${p.clear.map(k => ({ weight: '몸무게', steps: '걸음', bed: '취침', wake: '기상' }[k])).join('·')}`].filter(Boolean).join(' · ');
 function readBodyInputs() {
   if (!state.body) return;
-  for (const k of ['weight', 'steps']) { const el = $('#body-' + k); if (el) state.body[k] = el.value.trim(); }
+  for (const k of ['weight', 'steps', 'bed', 'wake', 'bedNext']) { const el = $('#body-' + k); if (el) state.body[k] = el.value.trim(); }
 }
+// 자정~새벽 3시에는 오늘이 아직 어제 날짜라, 지금 자러 가는 시각은 다음 날 노트의 취침으로 보낸다 (앱 v62)
+const lateNight = () => logOffset() === 0 && new Date().getHours() < C.DAY_CUTOFF_H;
 function drawBodyForm() {
-  const b = state.body || (state.body = bodyNow(logDate()));
+  if (!state.body) { state.body = bodyNow(logDate()); state.bodyBase = { ...state.body }; if (lateNight()) state.body.bedNext = bodyNow(addDaysStr(today(), 1)).bed; }
+  const b = state.body;
   const scale = (k, label) => `<div class="body-row"><span class="body-k">${label}</span><div class="chips">${[1, 2, 3, 4, 5].map(n =>
     `<button class="chip-btn num ${b[k] === String(n) ? 'on' : ''}" data-body="${k}" data-n="${n}">${n}</button>`).join('')}</div></div>`;
-  $('#body-form').innerHTML = `${scale('energy', '체력')}${scale('mood', '기분')}
+  const time = (k, label, when) => `<div class="body-row"><span class="body-k">${label}</span><input class="field body-in time" id="body-${k}" type="time" aria-label="${when} ${label} 시각" value="${esc(b[k] || '')}"><span class="muted small">${when}</span></div>`;
+  $('#body-form').innerHTML = `${lateNight() ? time('bedNext', '취침', '오늘 밤') : ''}${time('bed', '취침', '전날 밤')}${time('wake', '기상', '아침')}${scale('energy', '체력')}${scale('mood', '기분')}
     <div class="body-row"><span class="body-k">몸무게</span><input class="field body-in" id="body-weight" inputmode="decimal" placeholder="68.5" value="${esc(b.weight)}"><span class="muted small">kg</span></div>
     <div class="body-row"><span class="body-k">물</span><button class="chip-btn num" data-water="-1" aria-label="물 한 잔 빼기">−</button>
       <b class="water">${+b.water || 0}잔</b><button class="chip-btn num" data-water="1" aria-label="물 한 잔 더">+</button></div>
@@ -1270,10 +1274,14 @@ async function saveBody() {
   readBodyInputs();
   const date = logDate(), cur = bodyNow(date), b = state.body || cur, diff = {};
   for (const k of BODY_KEYS) if (b[k] !== '' && b[k] !== cur[k]) diff[k] = b[k];
+  const clear = ['weight', 'steps', 'bed', 'wake'].filter(k => b[k] === '' && (state.bodyBase || {})[k] && cur[k]);   // 적혀 있던 칸을 비운 것만
+  if (clear.length) diff.clear = clear;
+  const next = addDaysStr(today(), 1), bedNext = lateNight() && b.bedNext && b.bedNext !== bodyNow(next).bed ? b.bedNext : '';
   for (const [k, re] of Object.entries(BODY_OK)) if (diff[k] && !re.test(diff[k])) { toast(k === 'weight' ? '몸무게는 68.5처럼 적어 주세요' : '걸음은 숫자로 적어 주세요'); return; }
-  if (!Object.keys(diff).length) { toast('바꾼 값이 없어요'); return; }
+  if (!Object.keys(diff).length && !bedNext) { toast('바꾼 값이 없어요'); return; }
   state.body = null;
-  await record('body', diff, date); toast('💪 남겼어요');
+  if (bedNext) await record('body', { bed: bedNext }, next);
+  if (Object.keys(diff).length) await record('body', diff, date); toast('💪 남겼어요');
   // 기분 1~2를 남기면 한 줄 칸 → 5분 화면 (앱 v43). 버튼 자리는 그대로 둔다
   if (date === today() && (diff.mood === '1' || diff.mood === '2')) { state.fiveWhy = true; location.hash = '#five'; }
 }
@@ -1311,7 +1319,7 @@ function drawBodyTrend() {
     }
   } else bits.push('이번 주 몸무게 기록이 아직 없어요');
   // 이번 주 행동 — 오늘 값은 PC가 아직 반영하지 않은 내 기록까지
-  const now = bodyNow(t), week = (tr.week || []).map(d => (d.date === t && !d.locked ? { ...d, water: +now.water || d.water || 0, steps: +now.steps || d.steps || 0 } : d));
+  const now = bodyNow(t), week = (tr.week || []).map(d => (d.date === t && !d.locked ? { ...d, water: +now.water || d.water || 0, steps: +now.steps || d.steps || 0, ex: d.ex || (tr.stepGoal > 0 && +now.steps >= tr.stepGoal) } : d));
   const row = (label, ok, tail) => {
     const n = week.filter(d => d.date <= t && !d.locked && ok(d)).length;
     return `<div class="bt-row"><span class="bt-k">${label}</span><span class="bt-dots">${week.map(d => `<i class="bt-dot ${d.date > t ? 'fut' : !d.locked && ok(d) ? 'on' : ''}" title="${d.date}"></i>`).join('')}</span><b class="bt-n">${tail(n)}</b></div>`;
@@ -1320,7 +1328,7 @@ function drawBodyTrend() {
     ${svg ? `<svg class="bt-svg" viewBox="0 0 ${TREND.w} ${TREND.h}" role="img" aria-label="몸무게 주 평균 그래프">${svg}</svg>` : ''}
     <p class="bt-sum small">${bits.join(' · ')}</p>
     <div class="bt-rows"><div class="bt-row bt-head"><span class="bt-k"></span><span class="bt-dots">${week.map(d => `<i class="bt-wd${d.date === t ? ' today' : ''}">${WD[wdOf(d.date)]}</i>`).join('')}</span><b class="bt-n"></b></div>
-    ${row(`💧 물 ${tr.waterGoal}잔`, d => d.water >= tr.waterGoal, n => `${n}일`)}${row('👟 걸음', d => d.steps > 0, n => `${n}일`)}${row('🏃 운동', d => d.ex, n => `${n}/${tr.exGoal}회`)}</div>`;
+    ${row(`💧 물 ${tr.waterGoal}잔`, d => d.water >= tr.waterGoal, n => `${n}일`)}${row('👟 걸음', d => d.steps > 0, n => `${n}일`)}${row('🏃 움직임', d => d.ex, n => `${n}/${tr.exGoal}일`)}</div>`;
 }
 
 // 목표 탭으로 남긴 목표(quick의 "목표 …" 줄)도 PC 병합 전에 바로 보이게 덧붙인다
@@ -2590,19 +2598,20 @@ $('#coach-in').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.is
 // ============ 💪 운동 코치 (앱 v59, 2026-12-31) ============
 // 위 = 오늘 움직이기(버튼만, API 없음) · 아래 = 몸 상담(Claude). 장소·지침·몸 기록은 요약 fit(암호화)으로만 온다 — 이 파일에는 내용을 두지 않는다.
 // 다녀온 것 = did, 상담에서 말한 값 = body·quick (기존 이벤트), 상담 요약 = fit-note(PC가 fitness.md에 붙인다).
-// 오늘 상담 전문은 이 폰 localStorage 'fit.conv'에만 있고 날이 바뀌면 지운다.
+// 상담 전문은 이 폰 localStorage 'fit.conv'에만 있다. 마친 상담은 날이 바뀌면 지우고, 마치지 않은 상담은 마치거나 지울 때까지 둔다.
 const FIT_ASKS = ['왜 체중이 안 빠질까요?', '왜 이렇게 피곤할까요?', '요즘 내 몸이 어떤가요?'];
 const FIT_MINS = [10, 20, 30, 60];
 const FIT_EX_RE = /필라테스|운동|헬스|산책|걷기|요가|스트레칭/;   // PC COACH_EX_RE와 같은 규칙
-const FIT_RE = /\[\[(체중|식사|물|걸음):([^\]]+)\]\]/g;
+const FIT_RE = /\[\[(체중|식사|물|걸음|취침|기상):([^\]]+)\]\]/g;
 const FIT_END = '[상담 마치기]';
 const fitData = () => (state.snap && state.snap.fit) || { groups: [], rules: '', record: '' };
 const fitStrip = s => String(s || '').replace(FIT_RE, '').replace(/\[\[[^\]]*$/, '').replace(/\*\*/g, '').trim();
 const fitGo = () => { const g = ls.get('fit.go'); return g && g.date === today() ? g : null; };
-const fitConv = () => { const c = ls.get('fit.conv'); if (c && c.date !== today()) { ls.set('fit.conv', null); return null; } return c || null; };
+const fitConv = () => { const c = ls.get('fit.conv'); if (c && c.date !== today() && (c.done || !(c.msgs || []).some(m => m.role === 'assistant'))) { ls.set('fit.conv', null); return null; } return c || null; };   // 마치지 않은 상담은 날이 바뀌어도 둔다 (앱 v62)
 function fitWeek() {   // 이번 주 움직인 날 수 — PC 요약 + 아직 반영되지 않은 내 기록
+  const goal = ((state.snap && state.snap.trend) || {}).stepGoal || 0;
   const days = new Set((((state.snap && state.snap.trend) || {}).week || []).filter(d => d.ex && d.date >= mondayOf(today())).map(d => d.date));
-  for (let d = mondayOf(today()); d <= today(); d = addDaysStr(d, 1)) if (didNow(d).some(x => FIT_EX_RE.test(x.act))) days.add(d);
+  for (let d = mondayOf(today()); d <= today(); d = addDaysStr(d, 1)) if (didNow(d).some(x => FIT_EX_RE.test(x.act)) || (goal > 0 && +bodyNow(d).steps >= goal)) days.add(d);
   return days.size;
 }
 function fitPick(group, not) {
@@ -2610,9 +2619,44 @@ function fitPick(group, not) {
   const rest = g.items.filter(x => x.place !== not);
   return pick(rest.length ? rest : g.items);
 }
+// 😴 어젯밤 잠 (앱 v62) — 취침·기상 중 빈 것이 있을 때만 나온다. 저장은 몸 탭과 같은 body 이벤트
+function drawFitSleep() {
+  const box = $('#fit-sleep'), b = bodyNow(today()); box.hidden = !!(b.bed && b.wake) || dayLocked(today());
+  if (box.hidden) { box.innerHTML = ''; return; }
+  const val = k => { const el = $('#fs-' + k); return (el && el.value) || b[k]; }, bed = val('bed'), wake = val('wake');
+  if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;   // 고르는 중에는 다시 그리지 않는다
+  box.innerHTML = `<h2>어젯밤 잠</h2><div class="fit-sleep"><label>취침 <input class="field" type="time" id="fs-bed" value="${esc(bed)}"></label><label>기상 <input class="field" type="time" id="fs-wake" value="${esc(wake)}"></label></div>
+    <button class="btn" data-act="fit-sleep">남기기</button>`;
+}
+// 🧪 이번 주 실험 (앱 v62) — 가장 최근 상담 요약의 "이번 주 실험"을 읽는다. 걷기·운동 실험은 한 일로, 그 밖은 fit-check로 센다
+function fitExp() {
+  const f = fitData(), t = today();
+  const src = [...(f.exp ? [f.exp] : []), ...pendingEvents(['fit-note']).map(e => ({ date: e.date, text: e.payload.text }))].filter(x => /^[-\s]*이번 주 실험:/m.test(x.text)).pop();
+  if (!src) return null;
+  const line = k => ((src.text.match(new RegExp(`^[-\\s]*${k}:\\s*(.+)$`, 'm')) || [])[1] || '').trim(), text = line('이번 주 실험');
+  if (!text || /^없음/.test(text)) return null;
+  const act = (line('오늘 할 행동').replace(/^없음.*/, '') || text.replace(/\([^)]*\)/g, '').split('.')[0]).trim().slice(0, 50);
+  const iso = line('확인할 날').match(/\d{4}-\d{2}-\d{2}/), md = text.match(/(\d{1,2})\/(\d{1,2})[^.]{0,12}확인/);
+  let check = iso ? iso[0] : md ? `${src.date.slice(0, 4)}-${p2(md[1])}-${p2(md[2])}` : addDaysStr(src.date, 7);
+  if (!iso && check < src.date) check = `${+src.date.slice(0, 4) + 1}${check.slice(4)}`;
+  if (t > addDaysStr(check, 7)) return null;
+  const ex = FIT_EX_RE.test(act), on = new Set(ex ? f.moved || [] : f.checks || []);
+  if (!ex) for (const e of pendingEvents(['fit-check'])) { if (e.payload.done) on.add(e.date); else on.delete(e.date); }
+  const days = [];
+  for (let d = src.date; d <= t && d <= check; d = addDaysStr(d, 1)) if (on.has(d) || (ex && didNow(d).some(x => FIT_EX_RE.test(x.act)))) days.push(d);
+  return { act, check, ex, days, today: days.includes(t) };
+}
+const FIT_WALK = '걷기';
+function drawFitExp() {
+  const x = fitExp(), box = $('#fit-exp'); box.hidden = !x; if (!x) { box.innerHTML = ''; return; }
+  const undo = x.ex ? didNow(today()).some(d => d.act === FIT_WALK) : true, due = today() >= x.check;
+  box.innerHTML = `<h2>이번 주 실험</h2><p class="fit-place">${esc(x.act)}</p><p class="muted small">${x.days.length}일 했어요 · ${+x.check.slice(5, 7)}월 ${+x.check.slice(8)}일에 확인</p>
+    ${today() > x.check ? '' : x.today ? `<p class="coach-done">✔ 오늘 했어요</p>${undo ? '<button class="link small" data-act="fit-uncheck">취소</button>' : ''}` : '<button class="btn primary" data-act="fit-check">오늘 했어요</button>'}
+    ${due ? '<button class="btn" data-act="fit-result">결과 상담하기</button>' : ''}`;
+}
 function drawFitMove() {
-  const { groups } = fitData(), g = fitGo(), n = fitWeek();
-  const head = `<h2>오늘 움직이기</h2>${n ? `<p class="muted small">이번 주 ${n}번 움직였어요</p>` : ''}`;
+  const { groups } = fitData(), g = fitGo(), n = fitWeek(), goal = ((state.snap && state.snap.trend) || {}).exGoal;
+  const head = `<h2>오늘 움직이기</h2>${n || goal ? `<p class="muted small">이번 주 ${n}${goal ? `/${goal}` : ''}일 움직였어요</p>` : ''}`;
   if (!groups.length) { $('#fit-move').innerHTML = head + '<p class="muted">PC가 켜지면 갈 곳 목록이 와요.</p>'; return; }
   const chips = `<div class="coach-feels">${groups.map(x => `<button class="chip-btn ${g && g.group === x.name && !g.done ? 'on' : ''}" data-fitgroup="${esc(x.name)}">${esc(x.name)}</button>`).join('')}</div>`;
   let body = '<p>오늘 몸은 어때요?</p>' + chips;
@@ -2620,13 +2664,14 @@ function drawFitMove() {
   else if (g && g.going) body = `<p class="fit-place">${esc(g.item.text)}</p><p>다녀왔으면 걸은 시간을 눌러 주세요</p>
     <div class="coach-feels">${FIT_MINS.map(m => `<button class="chip-btn" data-fitmin="${m}">${m}분</button>`).join('')}</div><button class="link small" data-act="fit-again">다시 고르기</button>`;
   else if (g) body += `<p class="fit-place">${esc(g.item.text)} <span class="muted small">${g.item.min}분쯤</span></p>
-    <div class="coach-acts two"><button class="btn primary" data-act="fit-go">갈래요</button><button class="btn" data-act="fit-other">다른 곳</button></div>`;
+    <div class="coach-acts two"><button class="btn primary" data-act="fit-go">갈래요</button>${((groups.find(x => x.name === g.group) || {}).items || []).length > 1 ? '<button class="btn" data-act="fit-other">다른 곳</button>' : ''}</div>`;
   $('#fit-move').innerHTML = head + body;
 }
 function fitContext() {   // 상담을 시작할 때 한 번 만들어 고정한다
   const t = today(), b = bodyNow(t), wait = pendingEvents(['fit-note']);
   const L = [`[지금] ${t} ${WD[wdOf(t)]}요일 ${nowHM()}`];
-  if (b.weight || b.water || b.steps) L.push(`[오늘 폰에 적은 값] ${bodyText({ weight: b.weight, water: b.water, steps: b.steps })}`);
+  if (bodyText(b)) L.push(`[오늘 폰에 적은 값] ${bodyText(b)}`);
+  const x = fitExp(); if (x) L.push(`[지금 실험] ${x.act} · 한 날 ${x.days.length}일${x.days.length ? `(${x.days.map(d => d.slice(5)).join(', ')})` : ''} · 확인할 날 ${x.check}`);
   L.push('', '[몸 기록]', fitData().record || '(없음)');
   for (const e of wait) L.push('', `### ${e.date} 폰 상담`, e.payload.text);
   return L.join('\n');
@@ -2638,12 +2683,13 @@ function fitActs(m) {   // 답의 표시 → 저장 버튼. 형식에 맞는 값
     if (kind === '체중' && BODY_OK.weight.test(v)) out.push({ label: `몸무게 ${v}kg 기록`, type: 'body', payload: { weight: v } });
     else if (kind === '물' && /^\d{1,2}$/.test(v)) out.push({ label: `물 ${v}잔 기록`, type: 'body', payload: { water: v } });
     else if (kind === '걸음' && BODY_OK.steps.test(v)) out.push({ label: `걸음 ${v} 기록`, type: 'body', payload: { steps: v } });
+    else if ((kind === '취침' || kind === '기상') && /^([01]\d|2[0-3]):[0-5]\d$/.test(v)) out.push({ label: `${kind} ${v} 기록`, type: 'body', payload: { [kind === '취침' ? 'bed' : 'wake']: v } });
     else if (kind === '식사') out.push({ label: `식사 기록: ${v.slice(0, 80)}`, type: 'quick', payload: { text: `밥 ${v.slice(0, 80)}` } });
   }
   return out;
 }
 async function drawFit() {
-  drawFitMove();
+  drawFitSleep(); drawFitExp(); drawFitMove();
   const hasKey = !!(await chat.apiKey()), { rules } = fitData(), c = fitConv(), live = state.fitLive, ready = hasKey && !!rules;
   const msgs = (c && c.msgs) || [], out = [];
   msgs.forEach((m, i) => {
@@ -2658,11 +2704,13 @@ async function drawFit() {
   if (!hasKey) out.push('<p>설정에서 API 키를 넣으면 상담할 수 있어요.</p><button class="btn" data-act="open-settings">설정 열기</button>');
   else if (!rules) out.push('<p class="muted">PC가 켜지면 상담할 수 있어요.</p>');
   $('#fit-log').innerHTML = out.join('');
-  $('#fit-ui').hidden = !ready || !!(c && c.done);
+  const old = !!c && !c.done && c.date !== today();
+  if (old && !live) $('#fit-log').insertAdjacentHTML('beforeend', `<p>${+c.date.slice(5, 7)}월 ${+c.date.slice(8)}일 상담이 아직 안 끝났어요.</p>`);
+  $('#fit-ui').hidden = !ready || !!(c && c.done) || old;
   $('#fit-start').innerHTML = msgs.length || live ? '' : `<div class="coach-feels">${FIT_ASKS.map(x => `<button class="chip-btn" data-fitask="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
   $('#btn-fit-send').disabled = !!live;
   $('#fit-foot').innerHTML = !c || live ? '' : c.done ? '<span></span><button class="link small" data-act="fit-new">새 상담</button>'
-    : `<span class="muted small">${c.n || 0}/${C.FIT_MAX_TURNS}</span><button class="btn" data-act="fit-end">상담 마치기</button>`;
+    : `${old ? '<button class="link small" data-act="fit-new">요약 없이 지우기</button>' : `<span class="muted small">${c.n || 0}/${C.FIT_MAX_TURNS}</span>`}<button class="btn" data-act="fit-end">상담 마치기</button>`;
 }
 async function fitSend(text, show) {
   text = String(text || '').trim(); if (!text || state.fitLive) return;
@@ -2680,7 +2728,7 @@ async function fitSend(text, show) {
       onText: t => { state.fitLive.text = t; const el = $('#fit-live'); if (el) el.textContent = fitStrip(t) || '…'; } });
     const said = fitStrip(r.text); if (!said) throw new Error('stream');
     c.msgs.push({ role: 'assistant', content: r.text.trim() });
-    if (end) { c.done = true; await record('fit-note', { text: said }, c.date); }
+    if (end) { c.done = true; await record('fit-note', { text: said }, c.date); toast('상담 요약을 저장했어요'); }
   } catch (e) {
     c.msgs.pop(); if (!show) $('#fit-in').value = text;
     state.fitNote = chat.errText(e.message);
@@ -2704,6 +2752,15 @@ async function fitClick(d) {   // 처리했으면 true
     await record(a.type, a.payload, c.date); toast('기록했어요'); drawFit(); return true;
   }
   switch (d.act) {
+    case 'fit-sleep': {
+      const now = bodyNow(today()), p = {};
+      for (const k of ['bed', 'wake']) { const v = $('#fs-' + k).value; if (v && v !== now[k]) p[k] = v; }
+      if (!Object.keys(p).length) { toast('시각을 골라 주세요'); return true; }
+      state.body = null; await record('body', p); toast('😴 남겼어요'); return true;
+    }
+    case 'fit-check': { const x = fitExp(); if (x && !x.today) { if (x.ex) await record('did', { act: FIT_WALK, min: 10 }); else await record('fit-check', { done: true }); toast('💪 남겼어요'); } return true; }
+    case 'fit-uncheck': { const x = fitExp(); if (x && x.today) { if (x.ex) await record('did-undo', { act: FIT_WALK }); else await record('fit-check', { done: false }); } return true; }
+    case 'fit-result': { const c = fitConv(); if (c && c.done) ls.set('fit.conv', null); fitSend('이번 주 실험 결과를 같이 봐요'); return true; }
     case 'fit-go': { const g = fitGo(); if (g) ls.set('fit.go', { ...g, going: true }); drawFitMove(); return true; }
     case 'fit-other': { const g = fitGo(); if (g) ls.set('fit.go', { ...g, item: fitPick(g.group, g.item.place) }); drawFitMove(); return true; }
     case 'fit-again': ls.set('fit.go', null); drawFitMove(); return true;
@@ -3183,7 +3240,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { fl
     // 앱 v59 확인용: &fit=1 → 지어낸 장소·지침·기록으로 운동 코치 화면
     if (q.get('fit')) {
       state.snap.fit = { groups: [{ name: '나갈 만해요', items: [{ place: '예시 공원', text: '예시 공원까지 가서 걷기', min: 30 }] }, { name: '귀찮아요', items: [{ place: '예시 카페', text: '예시 카페까지 걸어갔다 오기', min: 20 }, { place: '예시 빵집', text: '예시 빵집까지 걸어갔다 오기', min: 20 }] }],
-        rules: '(예시 지침)', record: '(예시 기록)' };
+        rules: '(예시 지침)', record: '(예시 기록)', checks: [], moved: [], exp: { date: addDaysStr(today(), -2), text: `- 이번 주 실험: (예시) 물 한 잔 먼저 마시기\n- 오늘 할 행동: ${q.get('fitact') || '일어나서 물 한 잔'}\n- 확인할 날: ${addDaysStr(today(), +(q.get('fitdue') || 5))}` } };
       ls.set('fit.go', null); ls.set('fit.conv', null); location.hash = '#fit';
     }
     if (q.get('coachsay')) { location.hash = '#coach'; setTimeout(() => coachSend(q.get('coachsay'), q.get('coachsay')), 300); }

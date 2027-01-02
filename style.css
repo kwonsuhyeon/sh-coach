@@ -163,6 +163,7 @@ dialog h3 { margin: 14px 0 8px; }
 .body-k { flex: none; width: 52px; font-weight: 600; font-size: 15px; }
 .chip-btn.num { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; }
 .body-in { width: 110px; flex: none; margin: 0; }
+.body-in.time { width: 140px; }
 .water { min-width: 44px; text-align: center; font-size: 17px; }
 
 /* ===== v12: 완료 버튼 · 📚 논문 메뉴 ===== */
@@ -664,6 +665,9 @@ button.wk-it { cursor: pointer; min-height: var(--tap); }
 
 /* ===== 운동 코치 (v59) ===== */
 .fit-place { font-size: 20px; line-height: 1.45; margin: 14px 0 10px; }
+.fit-sleep { display: flex; gap: 12px; margin-bottom: 12px; }
+.fit-sleep label { flex: 1; min-width: 0; font-weight: 600; font-size: 15px; }
+.fit-sleep .field { width: 100%; margin: 6px 0 0; }
 .fit-scope > summary { cursor: pointer; font-weight: 600; }
 .fit-scope dl { margin: 12px 0 0; }
 .fit-scope dt { font-weight: 600; }
